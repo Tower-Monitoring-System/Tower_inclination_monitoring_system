@@ -3,10 +3,10 @@ import {
   DEFAULT_SYSTEM_SETTINGS,
   createAlertConfiguration,
   mergeSystemSettings
-} from "../core/settingsDefaults.js?v=20260902.2";
-import { validateSystemSettings } from "../logic/settingsValidation.js?v=20260902.1";
-import { Esp32SettingsAdapter } from "./esp32SettingsAdapter.js?v=20260902.4";
-import { SettingsRepository } from "./settingsRepository.js";
+} from "../core/settingsDefaults.js?v=20261218.1";
+import { validateSystemSettings } from "../logic/settingsValidation.js?v=20261218.1";
+import { Esp32SettingsAdapter } from "./esp32SettingsAdapter.js?v=20261218.1";
+import { SettingsRepository } from "./settingsRepository.js?v=20261218.1";
 
 export class SettingsValidationError extends Error {
   constructor(errors) {
@@ -38,8 +38,8 @@ export class SettingsService {
     return mergeSystemSettings(this.store.getState().settings);
   }
 
-  getAlertConfiguration() {
-    return createAlertConfiguration(this.store.getState().settings);
+  getAlertConfiguration(monitoring) {
+    return createAlertConfiguration(this.store.getState().settings, monitoring);
   }
 
   getBatteryThresholds() {
@@ -97,10 +97,6 @@ export class SettingsService {
 
   readCurrentTilt() {
     return this.adapter.readCurrentTilt();
-  }
-
-  resetCalibration() {
-    return { ...DEFAULT_SYSTEM_SETTINGS.calibration };
   }
 
   testConnection(wifiSettings) {

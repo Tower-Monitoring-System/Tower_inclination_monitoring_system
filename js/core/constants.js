@@ -11,6 +11,7 @@ export const ALERT_SEVERITY = Object.freeze({
 
 export const ALERT_STATUS = Object.freeze({
   ACTIVE: "active",
+  STALE: "stale",
   RESOLVED: "resolved"
 });
 
@@ -18,6 +19,7 @@ export const STATION_STATUS = Object.freeze({
   NORMAL: "normal",
   WARNING: "warning",
   ALERT: "alert",
+  UNAVAILABLE: "unavailable",
   OFFLINE: "offline"
 });
 

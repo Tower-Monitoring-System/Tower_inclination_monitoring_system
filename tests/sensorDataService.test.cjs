@@ -20,8 +20,10 @@ registerHooks({
 const serviceModule = import(pathToFileURL(path.resolve('js/services/sensorDataService.js')).href);
 const flush = () => new Promise(resolve => setImmediate(resolve));
 const row = (time = '10:08:30', x = 2.84) => ({ Date: '2026-10-07', Time: time, X: x, Y: 3.82, Z: .86, Battery: 13.41 });
-const response = (data = [row()], status = 200) => ({ ok: status === 200, status,
-  async json() { return status === 200 ? { ok: true, data, meta: { towerId: 'TWR-01' } }
+const monitoringDefaults = { x: 0.5, y: 0.5, criticalMultiplier: 1.5, relativeWarning: 0.5, relativeCritical: 0.75 };
+const monitoring = { baseline: { x: 0, y: 0 }, inclination: monitoringDefaults };
+const response = (data = [row()], status = 200, sourceMonitoring = monitoring) => ({ ok: status === 200, status,
+  async json() { return status === 200 ? { ok: true, data, meta: { towerId: 'TWR-01', monitoring: sourceMonitoring } }
     : { ok: false, error: 'Sensor data source is unavailable.' }; } });
 
 async function harness(fetchImpl) {
@@ -250,24 +252,39 @@ test('a missing Sheet preserves valid List and Alerts history during a failed re
   assert.ok(p.listPage.error); assert.ok(p.alertsPage.error);
 });
 
-test('cached tower calculations follow settings, date filters and new measurements', async t => {
+test('cached tower calculations follow server baseline, date filters and direct measurements', async t => {
+  t.mock.timers.enable({ apis: ['Date'], now: new Date('2026-10-07T10:09:00+07:00') });
   let data = [row()];
-  const h = await harness(() => response(data)); const p = await pages(h);
+  let sourceMonitoring = monitoring;
+  const h = await harness(() => response(data, 200, sourceMonitoring)); const p = await pages(h);
   t.after(() => { p.destroy(); h.service.destroy(); });
   p.towersPage.open(); await flush();
   const first = p.towersPage.getViewModel();
   assert.ok(Math.abs(first.latest.x - 2.84) < 1e-9);
   assert.equal(p.towersPage.getViewModel(), first, 'unchanged renders reuse orientation calculations');
-  p.towersPage.settingsService = { getAlertConfiguration: () => ({
-    calibration: { x: 2.84, y: 3.82, z: .86 },
-    inclination: { x: .5, y: .5, z: .5, criticalMultiplier: 1.5 },
-    battery: { warning: 12.8, critical: 10 }
-  }) };
+  sourceMonitoring = { ...monitoring, baseline: { x: 2.84, y: 3.82 } };
+  await h.runTimer(15000);
   assert.equal(p.towersPage.getViewModel().status, 'normal');
   p.towersPage.day = '2026-10-06';
   assert.equal(p.towersPage.getViewModel().latest, null);
   p.towersPage.day = '2026-10-07';
   data = [...data, row('10:08:40', 4)]; await h.runTimer(15000);
-  assert.ok(Math.abs(p.towersPage.getViewModel().latest.x - 3.42) < 1e-9);
-  assert.equal(p.towersPage.getViewModel().status, 'warning');
+  assert.ok(Math.abs(p.towersPage.getViewModel().latest.x - 4) < 1e-9);
+  assert.equal(p.towersPage.getViewModel().status, 'alert');
+});
+
+test('stale readings stay in history and active alerts expire without a synthetic recovery', async t => {
+  t.mock.timers.enable({ apis: ['Date'], now: new Date('2026-10-07T10:09:00+07:00') });
+  const h = await harness();
+  const p = await pages(h);
+  t.after(() => { p.destroy(); h.service.destroy(); });
+  p.towersPage.open();
+  await flush();
+  assert.equal(p.alertsPage.alerts[0].status, 'active');
+  t.mock.timers.tick(91 * 60_000);
+  await h.runTimer(15000);
+  assert.equal(p.towersPage.getViewModel().latest, null);
+  assert.equal(p.towersPage.currentReadings().length, 1);
+  assert.equal(p.alertsPage.alerts[0].status, 'stale');
+  assert.equal(p.alertsPage.alerts[0].resolvedAt, null);
 });

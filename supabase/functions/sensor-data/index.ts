@@ -164,13 +164,8 @@ function normalizeTime(value: unknown) {
 }
 
 function normalizeNumber(value: unknown, minimum: number, maximum: number) {
-  if (value === null || value === undefined || value === "") {
-    return null;
-  }
-  const normalizedValue = typeof value === "string" && value.includes(",") && !value.includes(".")
-    ? value.replace(",", ".")
-    : value;
-  const parsed = typeof normalizedValue === "number" ? normalizedValue : Number(normalizedValue);
+  const parsed = typeof value === "string" && value.trim() ? Number(value.replace(",", ".")) : value;
+  if (typeof parsed !== "number") return null;
   return Number.isFinite(parsed) && parsed >= minimum && parsed <= maximum ? parsed : null;
 }
 
@@ -284,6 +279,28 @@ Deno.serve(async (request) => {
   return new Response(result.body, { status: result.status, headers: responseHeaders(corsOrigin) });
 });
 
+function normalizeMonitoring(value: unknown) {
+  if (!value || typeof value !== "object") return null;
+  const { baseline, inclination } = value as {
+    baseline?: { x?: unknown; y?: unknown } | null;
+    inclination?: Record<string, unknown>;
+  };
+  const x = normalizeNumber(inclination?.x, 0.1, 90);
+  const y = normalizeNumber(inclination?.y, 0.1, 90);
+  const criticalMultiplier = normalizeNumber(inclination?.criticalMultiplier, 1, 10);
+  const relativeWarning = normalizeNumber(inclination?.relativeWarning, 0.1, 180);
+  const relativeCritical = normalizeNumber(inclination?.relativeCritical, 0.1, 180);
+  if (x === null || y === null || criticalMultiplier === null ||
+      relativeWarning === null || relativeCritical === null || relativeCritical <= relativeWarning) return null;
+
+  const baselineX = normalizeNumber(baseline?.x, -180, 180);
+  const baselineY = normalizeNumber(baseline?.y, -180, 180);
+  return {
+    baseline: baselineX === null || baselineY === null ? null : { x: baselineX, y: baselineY },
+    inclination: { x, y, criticalMultiplier, relativeWarning, relativeCritical }
+  };
+}
+
 async function fetchSensorData(appsScriptUrl: string, sharedSecret: string, towerId: string): Promise<SensorDataResult> {
   const controller = new AbortController();
   const timeoutId = setTimeout(() => controller.abort(), UPSTREAM_TIMEOUT_MS);
@@ -319,7 +336,7 @@ async function fetchSensorData(appsScriptUrl: string, sharedSecret: string, towe
       data?: unknown;
       error?: unknown;
       errorCode?: unknown;
-      meta?: { towerId?: unknown; truncated?: unknown };
+      meta?: { towerId?: unknown; truncated?: unknown; monitoring?: unknown };
     };
     if (!payload || payload.ok !== true) {
       const errorCode = typeof payload?.errorCode === "string" ? payload.errorCode : "UPSTREAM_ERROR";
@@ -351,6 +368,7 @@ async function fetchSensorData(appsScriptUrl: string, sharedSecret: string, towe
           rejected: payload.data.length - data.length,
           generatedAt: new Date().toISOString(),
           truncated: payload.meta?.truncated === true,
+          monitoring: normalizeMonitoring(payload.meta?.monitoring),
           towerId: typeof payload.meta?.towerId === "string" ? payload.meta.towerId : towerId || null
         }
       },

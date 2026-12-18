@@ -25,8 +25,8 @@ function harness(rows, sheetHeaders = headers) {
     }
   };
   const context = vm.createContext({
-    console: { error() {}, log() {} },
-    PropertiesService: { getScriptProperties: () => ({ getProperty: name => properties[name] || null }) },
+    console: { error() {}, log() {}, warn() {} },
+    PropertiesService: { getScriptProperties: () => ({ getProperty: name => properties[name] || null, getProperties: () => ({ ...properties }) }) },
     SpreadsheetApp: { openById(id) {
       opens++;
       assert.equal(id, 'sheet');
@@ -124,4 +124,26 @@ test('fallback requests, empty sheets, and native Sheet dates and numeric times 
   assert.deepEqual(harness([]).read({ token: 'secret' }).data, []);
   const h = harness([[new Date('2026-10-06T17:00:00Z'), 0.375, 1, 2, 3, 13.2]]);
   assert.deepEqual(h.read().data, [{ Date: '2026-10-07', Time: '09:00:00', X: 1, Y: 2, Z: 3, Battery: 13.2 }]);
+});
+
+test('authorized reads expose only confirmed Roll, Legacy Pitch and inclination thresholds', () => {
+  const h = harness([['2026-10-07', '09:00:00', 3, -2, 179, 13.2]]);
+  Object.assign(h.properties, {
+    ALERT_INITIAL_X: '0', ALERT_INITIAL_Y: '0', ALERT_INITIAL_Z: '12',
+    ALERT_TILT_Z: '5', ALERT_RELATIVE_TILT_WARNING: '0.6', ALERT_RELATIVE_TILT_CRITICAL: '0.9',
+    EMAILJS_PRIVATE_KEY: 'hidden-key'
+  });
+  const unconfirmed = h.read();
+  assert.equal(unconfirmed.meta.monitoring.baseline, null);
+  assert.equal(unconfirmed.data[0].Z, 179);
+  h.properties.ALERT_BASELINE_CONFIRMED = 'true';
+  const confirmed = h.read();
+  assert.deepEqual(confirmed.meta.monitoring, {
+    baseline: { x: 0, y: 0 },
+    inclination: { x: 0.5, y: 0.5, criticalMultiplier: 1.5, relativeWarning: 0.6, relativeCritical: 0.9 }
+  });
+  assert.equal(JSON.stringify(confirmed).includes('hidden-key'), false);
+  assert.equal(h.read({ token: 'wrong', towerId: 'TWR-01' }).meta, undefined);
+  h.properties.ALERT_INITIAL_X = '';
+  assert.equal(h.read().meta.monitoring, null, 'invalid confirmed config must leave history readable');
 });

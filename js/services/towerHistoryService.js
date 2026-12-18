@@ -28,7 +28,7 @@ export class TowerHistoryService {
       battery: reading.battery,
       date: reading.date,
       time: reading.time,
-      timestamp: localSensorTimestamp(reading.date, reading.time)
+      timestamp: reading.timestamp
     })));
     byTower.set(towerId, readings);
 
@@ -48,20 +48,4 @@ export class TowerHistoryService {
   destroy() {
     this.derived = new WeakMap();
   }
-}
-
-function localSensorTimestamp(dateValue, timeValue) {
-  const dateMatch = String(dateValue).match(/^(\d{4})-(\d{2})-(\d{2})$/);
-  const timeMatch = String(timeValue).match(/^(\d{2}):(\d{2}):(\d{2})$/);
-  if (!dateMatch || !timeMatch) {
-    throw new TypeError("Sensor date and time are invalid.");
-  }
-  return new Date(
-    Number(dateMatch[1]),
-    Number(dateMatch[2]) - 1,
-    Number(dateMatch[3]),
-    Number(timeMatch[1]),
-    Number(timeMatch[2]),
-    Number(timeMatch[3])
-  ).getTime();
 }

@@ -1,7 +1,8 @@
-import { SETTINGS_LIMITS, mergeSystemSettings } from "../core/settingsDefaults.js?v=20260902.1";
+import { SETTINGS_LIMITS, mergeSystemSettings } from "../core/settingsDefaults.js?v=20261218.1";
 
 function validateNumber(errors, path, value, limits, label) {
-  const number = Number(value);
+  const number = typeof value === "number" || (typeof value === "string" && value.trim())
+    ? Number(value) : NaN;
   if (!Number.isFinite(number)) {
     errors[path] = `${label} must be a valid number.`;
   } else if (number < limits.minimum || number > limits.maximum) {
@@ -24,22 +25,6 @@ export function validateSystemSettings(candidate) {
     ? candidateBattery.minimumVoltage
     : settings.battery.minimumVoltage;
 
-  ["x", "y", "z"].forEach((axis) => {
-    validateNumber(
-      errors,
-      `calibration.${axis}`,
-      settings.calibration[axis],
-      SETTINGS_LIMITS.calibration,
-      `Initial ${axis.toUpperCase()} tilt`
-    );
-    validateNumber(
-      errors,
-      `tiltThresholds.${axis}`,
-      settings.tiltThresholds[axis],
-      SETTINGS_LIMITS.tiltThreshold,
-      `${axis.toUpperCase()} tilt threshold`
-    );
-  });
   validateNumber(
     errors,
     "battery.minimumVoltage",

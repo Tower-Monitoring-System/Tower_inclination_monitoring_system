@@ -1,4 +1,4 @@
-import { SETTINGS_LIMITS, mergeSystemSettings } from "../core/settingsDefaults.js?v=20260902.1";
+import { SETTINGS_LIMITS, mergeSystemSettings } from "../core/settingsDefaults.js?v=20261218.1";
 
 function setNestedValue(target, path, value) {
   const [group, field] = path.split(".");
@@ -43,6 +43,7 @@ export class SettingsPage {
     this.window = options.windowRef || window;
     this.towerRegistry = options.towerRegistryService || null;
     this.onToast = typeof options.onToast === "function" ? options.onToast : () => {};
+    this.getMonitoring = options.getMonitoring ?? (() => null);
     this.onSaved = typeof options.onSaved === "function" ? options.onSaved : async () => {};
     this.abortController = new AbortController();
     this.active = false;
@@ -74,15 +75,10 @@ export class SettingsPage {
       page: byId("settingsPage"),
       form: byId("systemSettingsForm"),
       readButton: byId("settingsReadValues"),
-      calibrateButton: byId("settingsCalibrate"),
-      resetButton: byId("settingsReset"),
       currentValues: byId("settingsCurrentValues"),
       batteryRange: byId("settingsBatteryRange"),
       cancelButton: byId("settingsCancel"),
       applyButton: byId("settingsApply"),
-      resetConfirm: byId("settingsResetConfirm"),
-      resetConfirmCancel: byId("settingsResetConfirmCancel"),
-      resetConfirmAccept: byId("settingsResetConfirmAccept"),
       towerId: byId("towerManagementId"),
       towerName: byId("towerManagementName"),
       towerLocation: byId("towerManagementLocation"),
@@ -105,14 +101,6 @@ export class SettingsPage {
   }
 
   applyInputLimits() {
-    this.document.querySelectorAll("[data-setting-group='calibration']").forEach((input) => {
-      input.min = String(SETTINGS_LIMITS.calibration.minimum);
-      input.max = String(SETTINGS_LIMITS.calibration.maximum);
-    });
-    this.document.querySelectorAll("[data-setting-group='tiltThresholds']").forEach((input) => {
-      input.min = String(SETTINGS_LIMITS.tiltThreshold.minimum);
-      input.max = String(SETTINGS_LIMITS.tiltThreshold.maximum);
-    });
     this.document.querySelectorAll("[data-setting-path='battery.minimumVoltage']").forEach((input) => {
       input.min = String(SETTINGS_LIMITS.battery.minimum);
       input.max = String(SETTINGS_LIMITS.battery.maximum);
@@ -131,15 +119,6 @@ export class SettingsPage {
       this.listen(input, eventName, () => this.handleSettingInput(input));
     });
     this.listen(this.elements.readButton, "click", () => this.readCurrentValues());
-    this.listen(this.elements.calibrateButton, "click", () => this.calibrate());
-    this.listen(this.elements.resetButton, "click", () => this.openResetConfirmation());
-    this.listen(this.elements.resetConfirmCancel, "click", () => this.closeResetConfirmation());
-    this.listen(this.elements.resetConfirmAccept, "click", () => this.confirmReset());
-    this.listen(this.elements.resetConfirm, "click", (event) => {
-      if (event.target === this.elements.resetConfirm) {
-        this.closeResetConfirmation();
-      }
-    });
     this.listen(this.elements.cancelButton, "click", () => this.cancelChanges());
     this.listen(this.elements.applyButton, "click", () => this.applyChanges());
     [this.elements.towerId, this.elements.towerName, this.elements.towerLocation].forEach((input) => {
@@ -175,8 +154,6 @@ export class SettingsPage {
       if (event.key === "Escape") {
         if (!this.elements.towerDeleteConfirm.hidden) {
           this.closeTowerDeleteConfirmation();
-        } else if (!this.elements.resetConfirm.hidden) {
-          this.closeResetConfirmation();
         }
       }
     });
@@ -323,7 +300,6 @@ export class SettingsPage {
 
   close() {
     this.active = false;
-    this.closeResetConfirmation();
     this.closeTowerDeleteConfirmation();
   }
 
@@ -465,39 +441,6 @@ export class SettingsPage {
     });
   }
 
-  async calibrate() {
-    await this.runAction("calibrate", async () => {
-      try {
-        this.currentTilt = await this.service.readCurrentTilt();
-        this.draft.calibration = { ...this.currentTilt };
-        this.validation = this.service.validate(this.draft);
-        this.render();
-        this.announce("Current MPU6050 values are ready to be applied as calibration references.");
-        this.onToast("Calibration references updated. Select Apply to save them.", "info");
-      } catch (error) {
-        this.window.console.error("MPU6050 calibration failed.", error);
-        this.onToast("MPU6050 calibration values could not be prepared.", "error");
-      }
-    });
-  }
-
-  openResetConfirmation() {
-    this.elements.resetConfirm.hidden = false;
-    this.elements.resetConfirmAccept.focus();
-  }
-
-  closeResetConfirmation() {
-    this.elements.resetConfirm.hidden = true;
-  }
-
-  confirmReset() {
-    this.draft.calibration = this.service.resetCalibration();
-    this.validation = this.service.validate(this.draft);
-    this.closeResetConfirmation();
-    this.render();
-    this.onToast("Calibration references reset. Select Apply to save them.", "warning");
-  }
-
   cancelChanges() {
     if (this.busyAction || !this.isDirty()) {
       return;
@@ -562,6 +505,7 @@ export class SettingsPage {
       }
     });
     this.renderCurrentValues();
+    this.renderMonitoringConfiguration();
     this.renderValidation();
     this.renderActionState();
     this.renderTowerManagement();
@@ -572,8 +516,18 @@ export class SettingsPage {
       return;
     }
     this.elements.currentValues.textContent = this.currentTilt
-      ? `Current sensor · X ${formatTilt(this.currentTilt.x)}° · Y ${formatTilt(this.currentTilt.y)}° · Z ${formatTilt(this.currentTilt.z)}°`
-      : "Read the live sensor before applying a new calibration reference.";
+      ? `Sample read · X Roll ${formatTilt(this.currentTilt.x)}° · Y Legacy Pitch ${formatTilt(this.currentTilt.y)}° · Z Relative Yaw ${formatTilt(this.currentTilt.z)}°`
+      : "Read the latest sample to check the sensor values.";
+  }
+
+  renderMonitoringConfiguration() {
+    const monitoring = this.getMonitoring();
+    const fields = this.document.querySelectorAll("[data-monitoring-value]");
+    fields.forEach(field => {
+      const [group, key] = field.dataset.monitoringValue.split(".");
+      const value = monitoring?.[group]?.[key];
+      field.value = Number.isFinite(value) ? String(value) : "";
+    });
   }
 
   renderValidation() {
@@ -593,7 +547,7 @@ export class SettingsPage {
     this.elements.page?.classList.toggle("is-busy", busy);
     this.elements.loadingOverlay.hidden = !busy;
     this.elements.form.querySelectorAll("button, input, select").forEach((control) => {
-      if (control.closest(".settings-confirm-dialog") || control.closest("[data-tower-management]")) {
+      if (control.readOnly || control.closest(".settings-confirm-dialog") || control.closest("[data-tower-management]")) {
         return;
       }
       control.disabled = busy;

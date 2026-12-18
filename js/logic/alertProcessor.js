@@ -2,16 +2,9 @@ import {
   ALERT_SEVERITY,
   ALERT_STATUS,
   ALERT_TYPE
-} from "../core/constants.js";
-import { createAlertConfiguration } from "../core/settingsDefaults.js?v=20260902.2";
-import {
-  assessOrientation,
-  calculateOrientationVector,
-  calculateTiltComponents,
-  createRollingOrientationReadings
-} from "./orientationAveraging.js?v=20260902.2";
-
-export { calculateTiltComponents };
+} from "../core/constants.js?v=20261218.1";
+import { createAlertConfiguration } from "../core/settingsDefaults.js?v=20261218.1";
+import { GravityTilt } from "./gravityTilt.js?v=20261218.1";
 
 const VALID_TYPES = new Set(["all", ...Object.values(ALERT_TYPE)]);
 const VALID_SEVERITIES = new Set(["all", ...Object.values(ALERT_SEVERITY)]);
@@ -44,33 +37,14 @@ function batterySeverity(voltage, thresholds) {
   return null;
 }
 
-export function calculateInclinationDegrees(reading) {
-  return calculateOrientationVector(
-    { ...reading, timestamp: reading?.timestamp ?? 0 }
-  ).tiltDegrees;
-}
-
-function inclinationMeasurement(reading, thresholds, calibration) {
-  const assessment = assessOrientation(reading, thresholds, calibration);
-  return Object.freeze({
-    axis: assessment.axis,
-    value: assessment.value,
-    threshold: assessment.threshold,
-    severity: assessment.level === "critical"
-      ? ALERT_SEVERITY.CRITICAL
-      : assessment.level === "warning"
-        ? ALERT_SEVERITY.WARNING
-        : null
-  });
-}
-
 function alertMessage(type, severity, measurement, threshold, axis) {
   if (type === ALERT_TYPE.BATTERY) {
     const level = severity === ALERT_SEVERITY.CRITICAL ? "critically low" : "low";
     return `Battery voltage is ${level} at ${measurement.toFixed(2)} V (threshold ${threshold.toFixed(2)} V).`;
   }
   const level = severity === ALERT_SEVERITY.CRITICAL ? "critical" : "warning";
-  return `${String(axis || "").toUpperCase()}-axis inclination reached ${level} level at ${measurement.toFixed(2)}° (threshold ${threshold.toFixed(2)}°).`;
+  const metric = axis === "relative" ? "Relative tilt" : `${axis.toUpperCase()}-axis inclination`;
+  return `${metric} reached ${level} level at ${measurement.toFixed(2)}° (threshold ${threshold.toFixed(2)}°).`;
 }
 
 function resolvedMessage(type, measurement) {
@@ -118,9 +92,10 @@ function resolveOpenAlert(alert, reading, measurement) {
   alert.message = resolvedMessage(alert.type, measurement);
 }
 
-function uniqueChronologicalReadings(readings) {
+function uniqueChronologicalReadings(readings, now) {
   const unique = new Map();
   readings.forEach((reading) => {
+    if (!GravityTilt.hasAngles(reading) || !GravityTilt.isPlausibleTimestamp(reading.timestamp, now)) return;
     const key = [reading.towerId || "", reading.timestamp].join("|");
     unique.set(key, reading);
   });
@@ -132,7 +107,7 @@ export function createAlertsFromReadings(readings, options = {}) {
     throw new TypeError("Alert processing requires an array of sensor readings.");
   }
 
-  const configuration = options.configuration || options.thresholds || createAlertConfiguration();
+  const configuration = options.configuration || createAlertConfiguration();
   const defaultTowerId = typeof options.defaultTowerId === "string" && options.defaultTowerId.trim()
     ? options.defaultTowerId.trim()
     : "Sensor tower";
@@ -142,22 +117,18 @@ export function createAlertsFromReadings(readings, options = {}) {
   const openAlerts = new Map();
   const alerts = [];
 
-  const averagedReadings = createRollingOrientationReadings(
-    uniqueChronologicalReadings(readings),
-    { calibration: configuration.calibration }
-  );
-
-  averagedReadings.forEach((reading) => {
+  const frame = GravityTilt.referenceFrame(configuration.baseline);
+  const now = options.now ?? Date.now();
+  uniqueChronologicalReadings(readings, now).forEach((reading) => {
     const towerId = typeof reading.towerId === "string" && reading.towerId.trim()
       ? reading.towerId.trim()
       : defaultTowerId;
-    const inclination = inclinationMeasurement(
-      reading,
-      configuration.inclination,
-      configuration.calibration
-    );
-    const measurements = [
-      {
+    const inclination = frame
+      ? GravityTilt.assess(GravityTilt.measure(reading, frame), configuration.inclination)
+      : null;
+    const measurements = [];
+    if (Number.isFinite(reading.battery)) {
+      measurements.push({
         type: ALERT_TYPE.BATTERY,
         value: reading.battery,
         severity: batterySeverity(reading.battery, configuration.battery),
@@ -165,15 +136,17 @@ export function createAlertsFromReadings(readings, options = {}) {
           ? configuration.battery.critical
           : configuration.battery.warning,
         axis: null
-      },
-      {
+      });
+    }
+    if (inclination) {
+      measurements.push({
         type: ALERT_TYPE.INCLINATION,
         value: inclination.value,
-        severity: inclination.severity,
-        threshold: inclination.threshold,
+        severity: inclination.level === "normal" ? null : inclination.level,
+        threshold: inclination.level === "critical" ? inclination.criticalThreshold : inclination.threshold,
         axis: inclination.axis
-      }
-    ];
+      });
+    }
 
     measurements.forEach(({ type, value, severity, threshold, axis }) => {
       const eventKey = `${towerId}|${type}`;
@@ -193,9 +166,7 @@ export function createAlertsFromReadings(readings, options = {}) {
     });
   });
 
-  return Object.freeze(
-    alerts.slice(-maximumAlerts).map((alert) => Object.freeze({ ...alert }))
-  );
+  return Object.freeze(alerts.slice(-maximumAlerts).map(Object.freeze));
 }
 
 export function summarizeAlerts(alerts) {
@@ -228,7 +199,7 @@ export function filterAndSortAlerts(alerts, filters = {}) {
       if (severity === ALERT_SEVERITY.RESOLVED) {
         return alert.status === ALERT_STATUS.RESOLVED;
       }
-      return alert.status === ALERT_STATUS.ACTIVE && alert.severity === severity;
+      return alert.severity === severity;
     })
     .slice()
     .sort((left, right) => ((left.updatedAt || left.timestamp) - (right.updatedAt || right.timestamp)) * multiplier);

@@ -1,15 +1,16 @@
-import { CHART_CONSTANTS } from "../core/constants.js";
+import { CHART_CONSTANTS } from "../core/constants.js?v=20261218.1";
 
 function clamp(value, minimum, maximum) {
   return Math.min(maximum, Math.max(minimum, value));
 }
 
 const AXES = Object.freeze([
-  Object.freeze({ key: "x", label: "X Tilt", color: "#176ff2" }),
-  Object.freeze({ key: "y", label: "Y Tilt", color: "#14833b" })
+  Object.freeze({ key: "x", label: "X Roll", color: "#176ff2" }),
+  Object.freeze({ key: "y", label: "Y Legacy Pitch", color: "#14833b" })
 ]);
 
 const TOOLTIP_TIME = new Intl.DateTimeFormat("en-US", {
+  timeZone: "Asia/Ho_Chi_Minh",
   month: "short",
   day: "2-digit",
   year: "numeric",
@@ -19,12 +20,14 @@ const TOOLTIP_TIME = new Intl.DateTimeFormat("en-US", {
 });
 
 const AXIS_TIME = new Intl.DateTimeFormat("en-US", {
+  timeZone: "Asia/Ho_Chi_Minh",
   hour: "2-digit",
   minute: "2-digit",
   hourCycle: "h23"
 });
 
 const AXIS_DATE = new Intl.DateTimeFormat("en-US", {
+  timeZone: "Asia/Ho_Chi_Minh",
   month: "2-digit",
   day: "2-digit"
 });

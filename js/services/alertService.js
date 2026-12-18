@@ -1,5 +1,8 @@
-import { ALERT_CONFIG } from "../core/config.js?v=20261007.1";
-import { createAlertsFromReadings, summarizeAlerts } from "../logic/alertProcessor.js?v=20260902.2";
+import { ALERT_STATUS } from "../core/constants.js?v=20261218.1";
+import { GravityTilt } from "../logic/gravityTilt.js?v=20261218.1";
+import { createAlertConfiguration } from "../core/settingsDefaults.js?v=20261218.1";
+import { ALERT_CONFIG } from "../core/config.js?v=20261218.1";
+import { createAlertsFromReadings, summarizeAlerts } from "../logic/alertProcessor.js?v=20261218.1";
 
 export class AlertService {
   constructor(sensorDataService, options = {}) {
@@ -22,7 +25,9 @@ export class AlertService {
   }
 
   derive(towerId, result) {
-    const configuration = this.settingsService?.getAlertConfiguration();
+    const monitoring = result.meta?.monitoring;
+    const configuration = this.settingsService?.getAlertConfiguration(monitoring)
+      ?? createAlertConfiguration(undefined, monitoring);
     const settingsKey = JSON.stringify(configuration);
     const cached = this.derived.get(towerId);
     const alerts = cached?.readings === result.readings && cached.settingsKey === settingsKey
@@ -34,9 +39,14 @@ export class AlertService {
     this.derived.delete(towerId);
     this.derived.set(towerId, { readings: result.readings, settingsKey, alerts });
     if (this.derived.size > 8) this.derived.delete(this.derived.keys().next().value);
+    const now = Date.now();
+    const datedAlerts = Object.freeze(alerts.map(alert => {
+      if (alert.status !== ALERT_STATUS.ACTIVE || GravityTilt.isFresh(alert.updatedAt, now)) return alert;
+      return Object.freeze({ ...alert, status: ALERT_STATUS.STALE });
+    }));
     return Object.freeze({
-      alerts,
-      summary: summarizeAlerts(alerts),
+      alerts: datedAlerts,
+      summary: summarizeAlerts(datedAlerts),
       invalidRows: result.invalidRows,
       meta: result.meta
     });

@@ -3,17 +3,17 @@
 ## 1. Tổng quan hệ thống cảnh báo
 
 Hệ thống cảnh báo được thiết kế để theo dõi liên tục 2 chỉ số vận hành quan trọng của tháp / kết cấu:
-1. **Độ nghiêng 3 trục ($X, Y, Z$)**: Phát hiện hiện tượng lún nghiêng, biến dạng kết cấu hoặc rung lắc bất thường.
+1. **Độ nghiêng so với baseline**: Đánh giá góc nghiêng tổng hợp và các thành phần từ Roll và Legacy Pitch.
 2. **Điện áp nguồn Pin (Battery Voltage)**: Cảnh báo khi nguồn cấp sụt giảm, đảm bảo thiết bị đo không bị mất nguồn đột ngột.
 
 ### Luồng xử lý dữ liệu tổng thể:
 
 ```mermaid
 flowchart LR
-    A["Dữ liệu cảm biến<br>(Google Sheets / LoRa)"] --> B["Làm mịn dữ liệu<br>(Trung bình trượt 3 mẫu)"]
-    B --> C["Đánh giá ngưỡng cảnh báo<br>(So với Calibration & Threshold)"]
+    A["Mẫu đo đã lọc tại Node<br>(Google Sheets / LoRa)"] --> B["Khôi phục vector trọng lực<br>từ Roll và Legacy Pitch"]
+    B --> C["Đánh giá thành phần và góc nghiêng<br>so với baseline đã xác nhận"]
     C --> D["Máy trạng thái sự kiện<br>(Alert Lifecycle Engine)"]
-    D --> E["Giao diện Alerts<br>(UI Active / Resolved)"]
+    D --> E["Giao diện Alerts<br>(UI Active / Stale / Resolved)"]
     D --> F["Dịch vụ EmailJS<br>(Thông báo qua Email)"]
 ```
 
@@ -23,22 +23,15 @@ flowchart LR
 
 ### 2.1. Góc nghiêng (Inclination)
 
-* **Hiệu chuẩn ban đầu (Calibration):** Góc nghiêng tham chiếu $X_0, Y_0, Z_0$ khi lắp đặt tháp ở trạng thái cân bằng.
-* **Làm mịn dữ liệu (Rolling Window):** Dữ liệu được tính trung bình trượt trên **3 mẫu gần nhất** (cửa sổ tối đa 90 phút). Góc quay được chuẩn hóa trong dải $\pm 180^\circ$ (`wrapDegrees180`) để tránh hiện tượng tràn góc.
-* **Độ lệch thực tế:**
-  $$\Delta X = |X - X_0|, \quad \Delta Y = |Y - Y_0|, \quad \Delta Z = |Z - Z_0|$$
-* **Ngưỡng cho phép ($T$):** Được cấu hình cho từng trục (mặc định $T_X = T_Y = T_Z = 0.5^\circ$).
-* **Hệ số nguy hiểm tới hạn:** `alertCriticalMultiplier = 1.5`.
+Website và Apps Script đánh giá từng mẫu đã được Node lọc. Độ nghiêng tuyệt đối được đo từ trục Z+ của Node. Độ nghiêng tương đối là góc giữa hai vector trọng lực tại baseline và tại mẫu đang xét. Z là Yaw tương đối. Giá trị Z vẫn có trong dữ liệu đo và email.
 
-#### Bảng phân cấp độ nghiêng:
+| Mức độ | Độ nghiêng tương đối mặc định |
+| :--- | :--- |
+| Normal | Dưới 0,5° |
+| Warning | Từ 0,5° đến dưới 0,75° |
+| Critical | Từ 0,75° |
 
-| Mức độ (Level) | Điều kiện tính toán | Ví dụ (với ngưỡng $T = 0.5^\circ$) | Ý nghĩa thực tế |
-| :--- | :--- | :--- | :--- |
-| **Normal** | $\Delta < T$ | $\Delta < 0.5^\circ$ | Tháp ở trạng thái an toàn, dao động bình thường. |
-| **Warning** | $1.0 \times T \le \Delta < 1.5 \times T$ | $0.5^\circ \le \Delta < 0.75^\circ$ | Tháp nghiêng vượt giới hạn cho phép, cần theo dõi sát. |
-| **Critical** | $\Delta \ge 1.5 \times T$ | $\Delta \ge 0.75^\circ$ | Mức độ nguy hiểm cao (vượt $150\%$ ngưỡng), có nguy cơ sự cố. |
-
----
+Các ngưỡng X và Y vẫn áp dụng cho hai thành phần góc nghiêng trong mặt phẳng baseline. Ngưỡng Critical của từng thành phần bằng 1,5 lần ngưỡng Warning. Hệ thống lấy mức nghiêm trọng cao nhất trong ba phép đánh giá. Cảnh báo kết cấu cần baseline đã xác nhận. Xem [thuật toán và quy trình xác nhận baseline](INCLINATION_ALGORITHM.md).
 
 ### 2.2. Điện áp Pin (Battery Voltage)
 
@@ -109,7 +102,7 @@ stateDiagram-v2
 
 | Thuộc tính | Các giá trị | Vai trò & Mục đích |
 | :--- | :--- | :--- |
-| **Status** *(Trạng thái)* | `Active`<br>`Resolved` | Cho biết **sự cố có còn tồn tại ở thời điểm hiện tại hay không**:<br>• `Active`: Vấn đề vẫn chưa được giải quyết.<br>• `Resolved`: Vấn đề đã tự phục hồi hoặc đã được xử lý về an toàn. |
+| **Status** *(Trạng thái)* | `Active`<br>`Stale`<br>`Resolved` | `Active` là cảnh báo có mẫu đo còn mới. `Stale` là cảnh báo chưa có mẫu mới để xác minh trạng thái. `Resolved` có mẫu hợp lệ cho thấy chỉ số đã trở về dưới ngưỡng. |
 | **Severity** *(Mức độ)* | `Critical`<br>`Warning`<br>`Resolved` | Thể hiện **mức độ nghiêm trọng** của chỉ số đo đạc:<br>• `Critical`: Cấp độ nguy hiểm cao nhất.<br>• `Warning`: Cấp độ cảnh báo chú ý.<br>• `Resolved`: Cấp độ khi đã an toàn. |
 
 ---
@@ -117,7 +110,7 @@ stateDiagram-v2
 ## 4. Cơ chế hoạt động trên giao diện Alerts (Web UI)
 
 ### 4.1. Bốn thẻ số liệu thống kê (Summary Metric Cards)
-* **Total alerts:** Tổng số phiên sự cố được phát hiện trong toàn bộ lịch sử đo đang hiển thị (bao gồm cả `Active` và `Resolved`).
+* **Total alerts:** Tổng số phiên sự cố được phát hiện trong toàn bộ lịch sử đo đang hiển thị (gồm `Active`, `Stale` và `Resolved`).
 * **Critical alerts:** Chỉ đếm các sự cố **đang diễn ra** (`Status == Active`) và có mức độ nguy hiểm (`Severity == Critical`).
 * **Battery alerts:** Chỉ đếm các sự cố về pin **đang diễn ra** (`Status == Active`).
 * **Inclination alerts:** Chỉ đếm các sự cố độ nghiêng **đang diễn ra** (`Status == Active`).
@@ -127,8 +120,8 @@ stateDiagram-v2
 ### 4.2. Bộ lọc Mức độ nghiêm trọng (Severity Filter)
 Người dùng có thể chuyển đổi nhanh qua các nút bấm trên thanh công cụ:
 * **All:** Hiển thị toàn bộ lịch sử các cảnh báo.
-* **Critical:** Chỉ hiển thị các cảnh báo đang ở mức nguy hiểm (`Status == Active` VÀ `Severity == Critical`).
-* **Warning:** Chỉ hiển thị các cảnh báo đang ở mức cảnh báo (`Status == Active` VÀ `Severity == Warning`).
+* **Critical:** Chỉ hiển thị các cảnh báo có mức `Critical`, kể cả sự kiện `Stale`.
+* **Warning:** Chỉ hiển thị các cảnh báo có mức `Warning`, kể cả sự kiện `Stale`.
 * **Resolved:** Chỉ hiển thị các sự cố **đã khắc phục xong** (`Status == Resolved`).
 
 ---
@@ -140,10 +133,10 @@ Người dùng có thể chuyển đổi nhanh qua các nút bấm trên thanh c
 | **Alert ID** | Mã định danh duy nhất của phiên sự cố | `ALT-3K8F1A2` |
 | **Tower** | Tên trạm / tháp giám sát | `TWR-01` |
 | **Type** | Loại cảnh báo kèm biểu tượng trực quan | `Battery` (Pin) hoặc `Inclination` (Độ nghiêng) |
-| **Message** | Mô tả chi tiết chỉ số vi phạm | `X-axis inclination reached critical level at 0.82° (threshold 0.50°).` |
+| **Message** | Mô tả chi tiết chỉ số vi phạm | `Relative tilt reached critical level at 0.82° (threshold 0.75°).` |
 | **Time** | Thời điểm cập nhật giá trị mới nhất | `2026/10/07 08:30:15` |
 | **Severity** | Huy hiệu mức độ nghiêm trọng | `Critical` (Đỏ) / `Warning` (Vàng) / `Resolved` (Xanh) |
-| **Status** | Huy hiệu trạng thái xử lý | `Active` (Đang diễn ra) / `Resolved` (Đã xử lý) |
+| **Status** | Huy hiệu trạng thái xử lý | `Active` / `Stale` / `Resolved` |
 | **Action** | Nút `View` để mở rộng xem thông tin chi tiết | Xem giá trị đỉnh (`peakSeverity`), ngưỡng áp dụng, giờ bắt đầu (`triggeredAt`), giờ phục hồi (`resolvedAt`). |
 
 ---
@@ -155,9 +148,9 @@ Ngoài việc hiển thị trên giao diện người dùng, hệ thống còn t
 1. **Điều kiện kích hoạt gửi mail:**
    * Khi trạng thái chuyển từ `Normal` $\rightarrow$ `Warning` hoặc `Critical`.
    * Khi trạng thái leo thang (escalation) từ `Warning` $\rightarrow$ `Critical`.
-   * (Có thể cấu hình chu kỳ gửi nhắc lại nếu sự cố vẫn tiếp diễn).
+   * Chu kỳ nhắc lại mặc định 60 phút. Tại lần gửi hoặc thử lại, hệ thống kiểm tra trạng thái và tạo nội dung từ mẫu mới nhất. Mẫu quá 90 phút dừng email nhắc cho đến khi có dữ liệu mới.
 2. **Nội dung email tự động điền:**
    * Tên tháp (`tower_id`), thời điểm ghi nhận (`detected_at`).
    * Mức độ nghiêm trọng (`severity`), tổng số lượng lỗi (`alert_count`).
-   * Chi tiết góc nghiêng từng trục ($X, Y, Z$) và điện áp pin đo được.
+   * Roll, Legacy Pitch, Yaw tương đối, góc nghiêng tuyệt đối, góc nghiêng tương đối và điện áp pin. Template tùy chỉnh có thể dùng `current_x`, `current_y`, `current_z`, `absolute_tilt` và `relative_tilt`.
 3. **An toàn hệ thống:** Việc gửi email được chạy độc lập sau khi nhả khóa ghi dữ liệu của Google Sheets, đảm bảo không làm gián đoạn hay nghẽn đường truyền dữ liệu LoRa từ trạm phần cứng.

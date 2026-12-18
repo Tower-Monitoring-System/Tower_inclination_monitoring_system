@@ -45,7 +45,7 @@ Consolidates and tracks active and historical threshold-violation episodes. Accu
 ---
 
 ### 4. System Settings & Tower Management
-Enables administrators to manage registered high-voltage towers across transmission lines, perform sensor baseline calibration, and configure custom alert thresholds for each axis.
+Administrators can manage registered towers. System Settings shows the selected tower’s confirmed baseline and inclination thresholds from Apps Script. See the [inclination algorithm and baseline setup](Document/INCLINATION_ALGORITHM.md).
 
 ![System Settings](Document/Image/web_4.png)
 

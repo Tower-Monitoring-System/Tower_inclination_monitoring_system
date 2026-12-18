@@ -1,10 +1,10 @@
-import { ALERT_CONFIG } from "../core/config.js?v=20261007.1";
-import { ALERT_SEVERITY, ALERT_STATUS, ALERT_TYPE } from "../core/constants.js";
+import { ALERT_CONFIG } from "../core/config.js?v=20261218.1";
+import { ALERT_SEVERITY, ALERT_STATUS, ALERT_TYPE } from "../core/constants.js?v=20261218.1";
 import {
   filterAndSortAlerts,
   paginateAlerts,
   summarizeAlerts
-} from "../logic/alertProcessor.js?v=20260902.1";
+} from "../logic/alertProcessor.js?v=20261218.1";
 import {
   NO_TOWERS_MESSAGE,
   renderTowerSelect,
@@ -12,6 +12,7 @@ import {
 } from "../logic/towerSelection.js";
 
 const EVENT_DATE_TIME_FORMATTER = new Intl.DateTimeFormat("en-US", {
+  timeZone: "Asia/Ho_Chi_Minh",
   timeZone: "UTC",
   year: "numeric",
   month: "2-digit",

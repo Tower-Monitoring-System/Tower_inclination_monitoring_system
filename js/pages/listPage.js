@@ -1,11 +1,11 @@
-import { SENSOR_DATA_CONFIG } from "../core/config.js?v=20261007.1";
-import { createAlertConfiguration } from "../core/settingsDefaults.js?v=20260902.1";
+import { SENSOR_DATA_CONFIG } from "../core/config.js?v=20261218.1";
+import { createAlertConfiguration } from "../core/settingsDefaults.js?v=20261218.1";
 import {
   filterSensorReadings,
   getLatestReadingDate,
   paginateSensorReadings,
   sortSensorReadings
-} from "../logic/sensorDataProcessor.js";
+} from "../logic/sensorDataProcessor.js?v=20261218.1";
 import {
   NO_TOWERS_MESSAGE,
   renderTowerSelect,

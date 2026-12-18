@@ -1,7 +1,7 @@
 import {
   DEFAULT_SYSTEM_SETTINGS,
   mergeSystemSettings
-} from "../core/settingsDefaults.js?v=20260902.2";
+} from "../core/settingsDefaults.js?v=20261218.1";
 
 export class Esp32SettingsAdapter {
   constructor(options = {}) {
@@ -33,16 +33,11 @@ export class Esp32SettingsAdapter {
       throw new Error("No validated reading is available for the selected tower.");
     }
     const values = {
-      x: Number(reading.tiltX ?? reading.x),
-      y: Number(reading.tiltY ?? reading.y),
-      z: Number(reading.tiltZ ?? reading.z)
+      x: reading.x,
+      y: reading.y,
+      z: reading.z
     };
-    if (!Object.values(values).every(Number.isFinite)) {
-      throw new TypeError("The selected tower does not have valid X, Y, and Z telemetry.");
-    }
-    return Object.freeze({
-      ...values
-    });
+    return Object.freeze(values);
   }
 
   async testConnection(wifiSettings) {

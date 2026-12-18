@@ -34,7 +34,7 @@ Authenticated Web Browser --(HTTPS POST)--> Supabase sensor-data Edge Function
    ```text
    https://docs.google.com/spreadsheets/d/SPREADSHEET_ID/edit
    ```
-3. Set the spreadsheet time zone to your local deployment zone (e.g., `GMT+07:00 Ho Chi Minh City`) via **File > Settings > Calculation / Time zone**.
+3. Set the spreadsheet time zone to `GMT+07:00 Ho Chi Minh City` to match Master timestamps via **File > Settings > Calculation / Time zone**.
 4. Each Tower is mapped to an individual sheet tab. The tab name must **exactly match** the Tower ID configured in **System Settings > Tower Management** (e.g., `TWR-01`).
 5. Ensure the sheet has the required 6 columns in row 1:
    ```text
@@ -42,7 +42,7 @@ Authenticated Web Browser --(HTTPS POST)--> Supabase sensor-data Edge Function
    ```
    - **Date:** Date format (`YYYY-MM-DD` or `DD/MM/YYYY`).
    - **Time:** Time format (`HH:mm:ss` or `HH:mm`).
-   - **X, Y, Z:** Numeric tilt degrees from `-180` to `180`.
+   - **X, Y, Z:** Roll, Legacy Pitch and relative Yaw in degrees from `-180` to `180`.
    - **Battery:** Numeric voltage from `0` to `24` V.
 
 *(Tip: You can let `setupTelemetryService()` create the tab, headers, and deduplication sheet automatically in Step 3).*
@@ -73,14 +73,17 @@ Authenticated Web Browser --(HTTPS POST)--> Supabase sensor-data Edge Function
 | `EMAILJS_PUBLIC_KEY` | **Yes** | EmailJS Public Key (Account user ID). | `user_public_key_xxx` |
 | `EMAILJS_PRIVATE_KEY` | No | EmailJS Private Access Token (if strict mode is enabled). | `access_token_xxx` |
 | `ALERT_EMAIL_TO` | **Yes** | Recipient email address for alert notifications. | `operator@ctu.edu.vn` |
-| `ALERT_INITIAL_X` | No | Initial baseline calibration for X-axis (default: `0`). | `0.04` |
-| `ALERT_INITIAL_Y` | No | Initial baseline calibration for Y-axis (default: `0`). | `3.28` |
-| `ALERT_INITIAL_Z` | No | Initial baseline calibration for Z-axis (default: `0`). | `0.0` |
-| `ALERT_TILT_X` | No | Tilt warning threshold for X-axis in degrees (default: `0.5`). | `0.5` |
-| `ALERT_TILT_Y` | No | Tilt warning threshold for Y-axis in degrees (default: `0.5`). | `0.5` |
-| `ALERT_TILT_Z` | No | Tilt warning threshold for Z-axis in degrees (default: `0.5`). | `0.5` |
+| `ALERT_BASELINE_CONFIRMED` | For inclination alerts | Set to `true` after confirming both angles with the tower stable. | `true` |
+| `ALERT_INITIAL_X` | With confirmed baseline | Node Roll in degrees at baseline. | `0.04` |
+| `ALERT_INITIAL_Y` | With confirmed baseline | Node Legacy Pitch in degrees at baseline. | `3.28` |
+| `ALERT_TILT_X` | No | Roll component warning threshold (default `0.5°`). | `0.5` |
+| `ALERT_TILT_Y` | No | Legacy Pitch component warning threshold (default `0.5°`). | `0.5` |
+| `ALERT_RELATIVE_TILT_WARNING` | No | Relative tilt warning threshold (default `0.5°`). | `0.5` |
+| `ALERT_RELATIVE_TILT_CRITICAL` | No | Relative tilt critical threshold (default `0.75°`). | `0.75` |
 | `ALERT_BATTERY_WARNING` | No | Low battery warning threshold in Volts (default: `12.8`). | `12.8` |
 | `ALERT_BATTERY_CRITICAL` | No | Critical battery threshold in Volts (default: `10.0`). | `10.0` |
+
+Confirm the baseline using a valid sample while the tower is stable. Enter X and Y first, then set `ALERT_BASELINE_CONFIRMED=true`. Review any pre-existing X/Y properties before confirming them. The earlier setup populated zeros by default. The legacy Z baseline and Z threshold properties have no role in inclination. See the [algorithm and baseline procedure](INCLINATION_ALGORITHM.md).
 
 4. **Initialize Sheets & Dedup Table:**
    - In the Apps Script code editor, select the function `setupTelemetryService` from the function dropdown and click **Run**.
@@ -101,7 +104,7 @@ Authenticated Web Browser --(HTTPS POST)--> Supabase sensor-data Edge Function
      ```json
      {
        "ok": true,
-       "service": "tower-telemetry-v5-email-alerts",
+       "service": "tower-telemetry-v8-latest-history",
        "towerId": "TWR-01",
        "nodeId": 1,
        "secretConfigured": true,
@@ -192,7 +195,7 @@ The frontend configuration resides in [`js/core/config.js`](../js/core/config.js
   - `pageSize`: Alerts table page size (default: `10`).
   - `maximumAlerts`: Maximum active/historical alerts tracked in memory (default: `5000`).
 
-*(Note: Dynamic calibration offsets, tilt thresholds, and battery warning voltages are managed directly in the browser via **System Settings** and synced across modules).*
+The authenticated sensor-data response includes read-only monitoring metadata for `TWR-01`. The dashboard uses the Apps Script baseline and inclination thresholds. The browser stores its battery warning preference locally. Deploy the Apps Script and the Supabase Edge Function versions that include monitoring metadata before relying on relative readings in the dashboard.
 
 ---
 

@@ -1,23 +1,27 @@
-import { TowerTrendChart } from "../components/TowerTrendChart.js?v=20260902.4";
-import { TowerVectorChart } from "../components/TowerVectorChart.js?v=20260902.3";
-import { TOWERS_CONFIG } from "../core/config.js?v=20261007.1";
+import { createAlertConfiguration } from "../core/settingsDefaults.js?v=20261218.1";
+import { TowerTrendChart } from "../components/TowerTrendChart.js?v=20261218.1";
+import { TowerVectorChart } from "../components/TowerVectorChart.js?v=20261218.1";
+import { TOWERS_CONFIG } from "../core/config.js?v=20261218.1";
 import {
   createTowerViewModel,
   filterTowerReadings,
+  latestFreshTowerReading,
   localIsoDate,
   mergeTowerReadings,
   normalizeTowerReading,
   shiftLocalDate
-} from "../logic/towerMonitoringProcessor.js?v=20260902.4";
+} from "../logic/towerMonitoringProcessor.js?v=20261218.1";
 
 const STATUS_LABELS = Object.freeze({
   normal: "Stable",
   warning: "Warning",
   alert: "Critical",
+  unavailable: "Baseline unavailable",
   offline: "Offline"
 });
 
 const READING_TIME = new Intl.DateTimeFormat("en-US", {
+  timeZone: "Asia/Ho_Chi_Minh",
   month: "short",
   day: "2-digit",
   year: "numeric",
@@ -41,6 +45,8 @@ export class TowersPage {
     this.historyByTower = new Map();
     this.historyLoadedTowerIds = new Set();
     this.historyErrors = new Map();
+    this.monitoringByTower = new Map();
+    this.onMonitoringChange = options.onMonitoringChange;
     this.historyInvalidRows = new Map();
     this.historyLoadingTowerId = "";
     this.historyRequest = null;
@@ -89,7 +95,6 @@ export class TowersPage {
       resultantValue: byId("towerResultant"),
       xCard: byId("towerXCard"),
       yCard: byId("towerYCard"),
-      zCard: byId("towerZCard"),
       resultantCard: byId("towerResultantCard"),
       rangePicker: byId("towerRangePicker"),
       dayPicker: byId("towerDayPicker"),
@@ -165,6 +170,7 @@ export class TowersPage {
         this.historyByTower.delete(towerId);
         this.historyLoadedTowerIds.delete(towerId);
         this.historyErrors.delete(towerId);
+        this.monitoringByTower.delete(towerId);
         this.historyInvalidRows.delete(towerId);
       }
     });
@@ -355,6 +361,7 @@ export class TowersPage {
       this.lastHistoryResult = { towerId, readings: result.readings };
     }
     this.historyLoadedTowerIds.add(towerId);
+    this.monitoringByTower.set(towerId, result.meta?.monitoring ?? null);
     this.followLatestDate();
   }
 
@@ -395,7 +402,7 @@ export class TowersPage {
   }
 
   getSelectedTowerLatestReading() {
-    return this.currentReadings().at(-1) || null;
+    return latestFreshTowerReading(this.currentReadings());
   }
 
   open() {
@@ -417,16 +424,24 @@ export class TowersPage {
     this.cancelHistoryRequest();
   }
 
+  getSelectedMonitoringConfiguration() {
+    return this.monitoringByTower.get(this.selectedTowerId) ?? null;
+  }
+
   getViewModel() {
     const station = this.currentStation();
     const readings = this.currentReadings();
     const filter = this.activeFilter();
-    const configuration = this.settingsService?.getAlertConfiguration();
-    const key = JSON.stringify([station, filter, configuration]);
+    const monitoring = this.getSelectedMonitoringConfiguration();
+    const configuration = this.settingsService?.getAlertConfiguration(monitoring)
+      ?? createAlertConfiguration(undefined, monitoring);
+    const now = Date.now();
+    const freshTimestamp = latestFreshTowerReading(readings, now)?.timestamp;
+    const key = JSON.stringify([station, filter, configuration, freshTimestamp]);
     if (this.viewModelCache?.readings === readings && this.viewModelCache.key === key) {
       return this.viewModelCache.model;
     }
-    const model = createTowerViewModel(station, readings, { filter, configuration });
+    const model = createTowerViewModel(station, readings, { filter, configuration, now });
     this.viewModelCache = { readings, key, model };
     return model;
   }
@@ -440,6 +455,7 @@ export class TowersPage {
     const viewModel = this.getViewModel();
     this.renderMetrics(viewModel);
     this.renderVectorValues(viewModel);
+    this.onMonitoringChange?.();
     const loading = Boolean(
       this.refreshing
       || this.historyLoadingTowerId === this.selectedTowerId
@@ -527,18 +543,15 @@ export class TowersPage {
     this.elements.xValue.textContent = latest ? `${latest.x.toFixed(2)}°` : "—";
     this.elements.yValue.textContent = latest ? `${latest.y.toFixed(2)}°` : "—";
     this.elements.zValue.textContent = latest ? `${latest.z.toFixed(2)}°` : "—";
-    this.elements.resultantValue.textContent = latest ? `${viewModel.resultant.toFixed(2)}°` : "—";
-    this.setMetricSeverity(this.elements.xCard, viewModel?.assessment?.ratios.x, viewModel?.assessment?.criticalMultiplier);
-    this.setMetricSeverity(this.elements.yCard, viewModel?.assessment?.ratios.y, viewModel?.assessment?.criticalMultiplier);
-    this.setMetricSeverity(this.elements.zCard, viewModel?.assessment?.ratios.z, viewModel?.assessment?.criticalMultiplier);
-    this.setMetricSeverity(this.elements.resultantCard, viewModel?.assessment?.maximumRatio, viewModel?.assessment?.criticalMultiplier);
+    this.elements.resultantValue.textContent = formatAngle(viewModel?.relativeTiltDegrees);
+    this.setMetricSeverity(this.elements.xCard, viewModel?.assessment?.levels.x);
+    this.setMetricSeverity(this.elements.yCard, viewModel?.assessment?.levels.y);
+    this.setMetricSeverity(this.elements.resultantCard, viewModel?.assessment?.levels.relative);
   }
 
-  setMetricSeverity(card, ratio = 0, criticalMultiplier = 1.5) {
-    const value = Number(ratio) || 0;
-    const critical = Number(criticalMultiplier) || 1.5;
-    card.classList.toggle("is-warning", value >= 1 && value < critical);
-    card.classList.toggle("is-alert", value >= critical);
+  setMetricSeverity(card, level) {
+    card.classList.toggle("is-warning", level === "warning");
+    card.classList.toggle("is-alert", level === "critical");
   }
 
   renderVectorValues(viewModel) {
@@ -546,17 +559,17 @@ export class TowersPage {
     this.elements.vectorX.textContent = latest ? `${latest.x.toFixed(2)}°` : "—";
     this.elements.vectorY.textContent = latest ? `${latest.y.toFixed(2)}°` : "—";
     this.elements.vectorZ.textContent = latest ? `${latest.z.toFixed(2)}°` : "—";
-    this.elements.vectorResultant.textContent = latest ? `${viewModel.resultant.toFixed(2)}°` : "—";
+    this.elements.vectorResultant.textContent = formatAngle(viewModel?.absoluteTiltDegrees);
     this.elements.direction.textContent = viewModel?.direction || "No direction";
-    this.elements.angle.textContent = latest ? `${viewModel.resultant.toFixed(2)}°` : "—";
+    this.elements.angle.textContent = formatAngle(viewModel?.relativeTiltDegrees);
     const status = latest ? (viewModel?.status || "offline") : "offline";
     this.elements.assessment.className = `tower-tilt-assessment ${status}`;
     this.elements.assessment.textContent = latest
       ? (STATUS_LABELS[status] || "Unavailable")
       : "Unavailable";
     this.elements.lastReading.textContent = latest?.timestamp
-      ? `Latest sample ${READING_TIME.format(new Date(latest.timestamp))} · average of ${latest.averageSampleCount || 1}`
-      : "No sensor reading received yet";
+      ? `Latest sample ${READING_TIME.format(new Date(latest.timestamp))}`
+      : "No fresh reading in this period";
   }
 
   announce(message) {
@@ -578,4 +591,8 @@ export class TowersPage {
     this.vectorChart.destroy();
     this.historyService?.destroy();
   }
+}
+
+function formatAngle(value) {
+  return Number.isFinite(value) ? `${value.toFixed(2)}°` : "—";
 }

@@ -1,3 +1,5 @@
+import { GravityTilt } from "./gravityTilt.js?v=20261218.1";
+
 const ISO_DATE_PATTERN = /^(\d{4})-(\d{2})-(\d{2})$/;
 const LOCAL_DATE_PATTERN = /^(\d{2})\/(\d{2})\/(\d{4})$/;
 const TIME_PATTERN = /^(\d{2}):(\d{2})(?::(\d{2}))?$/;
@@ -72,10 +74,7 @@ function normalizeTime(value) {
 }
 
 function normalizeNumber(value, fieldName, minimum, maximum) {
-  const normalizedValue = typeof value === "string" && value.includes(",") && !value.includes(".")
-    ? value.replace(",", ".")
-    : value;
-  const parsed = typeof normalizedValue === "number" ? normalizedValue : Number(normalizedValue);
+  const parsed = typeof value === "string" && value.trim() ? Number(value.replace(",", ".")) : value;
   if (!Number.isFinite(parsed) || parsed < minimum || parsed > maximum) {
     throw new TypeError(`${fieldName} must be between ${minimum} and ${maximum}.`);
   }
@@ -104,7 +103,7 @@ export function normalizeSensorListRow(rawRow, index = 0) {
     battery,
     dateTimestamp: date.timestamp,
     timeSeconds: time.seconds,
-    timestamp: date.timestamp + time.seconds * 1000
+    timestamp: GravityTilt.timestamp(date.value, time.value)
   });
 }
 

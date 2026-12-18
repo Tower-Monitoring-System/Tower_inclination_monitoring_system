@@ -29,6 +29,9 @@ function harness(overrides = {}) {
     EMAILJS_SERVICE_ID: 'service-test',
     EMAILJS_TEMPLATE_ID: 'template-test',
     EMAILJS_PUBLIC_KEY: 'public-test',
+    ALERT_BASELINE_CONFIRMED: 'true',
+    ALERT_INITIAL_X: '0',
+    ALERT_INITIAL_Y: '0',
     ALERT_EMAIL_TO: 'owner@example.com',
     SENSOR_SHEET_ID: 'sheet-test',
     ...overrides,
@@ -129,6 +132,7 @@ function harness(overrides = {}) {
   return {
     context, properties, values, sent, triggers, reading, propertyCalls, sheetRows, sheetCalls,
     advance(ms) { now += ms; },
+    setNow(time) { now = Date.parse(time); },
     failEmail(code) { responseCode = code; },
     onFetch(callback) { onFetch = callback; },
     process(fields) {
@@ -405,11 +409,11 @@ test('inclination critical to warning to critical has no episode latch', () => {
   h.send();
   assert.equal(h.sent.length, 1);
   h.advance(MINUTE);
-  h.process({ x: 1.2 }); // Latest average (0.6 + 0.6 + 1.2) / 3 = 0.8.
+  h.process({ x: 1.2 });
   h.send();
   assert.equal(h.sent.length, 2);
   assert.equal(h.sent[1].severity, 'CRITICAL');
-  assert.equal(h.sent[1].avg_x, '0.80');
+  assert.equal(h.sent[1].relative_tilt, '1.20°');
   assert.equal(h.sent[1].current_x, '1.20');
 });
 
@@ -431,6 +435,7 @@ test('timer reads existing Sheet data after setup without any telemetry POST', (
     ALERT_INITIAL_Y: '3,28', ALERT_INITIAL_Z: '-1,63',
     ALERT_TILT_X: '0.3', ALERT_TILT_Y: '0.3', ALERT_TILT_Z: '0.3',
   });
+  h.setNow('2026-10-02T23:00:00+07:00');
   h.sheetRows.push(
     ['02/10/2026', '21:00:00', '-0,73', '0,00', '0,73', '13,43'],
     ['02/10/2026', '22:00:00', '-0,72', '0,00', '0,72', '13,42'],
@@ -447,7 +452,7 @@ test('timer reads existing Sheet data after setup without any telemetry POST', (
   assert.equal(h.sent.length, 2);
 });
 
-test('reminder reads manual Sheet changes and stops when the latest window is normal', () => {
+test('reminder reads manual Sheet changes and stops when the latest reading is normal', () => {
   const h = harness({ ALERT_EMAIL_RECHECK_MINUTES: '1' });
   h.process({ battery: 12 });
   h.send();
@@ -463,6 +468,7 @@ test('reminder reads manual Sheet changes and stops when the latest window is no
 
 test('selects newest timestamps despite out-of-order rows and skips invalid rows', () => {
   const h = harness({ ALERT_EMAIL_RECHECK_MINUTES: '1' });
+  h.setNow('2026-10-02T23:00:00+07:00');
   h.sheetRows.push(
     ['2026-10-02', '23:00:00', 0.9, 0, 0, 13.2],
     ['2026-10-02', '21:00:00', 0.9, 0, 0, 13.2],
@@ -472,13 +478,14 @@ test('selects newest timestamps despite out-of-order rows and skips invalid rows
   );
   h.tick();
   assert.equal(h.sent.length, 1);
-  assert.equal(h.sent[0].avg_x, '0.90');
+  assert.equal(h.sent[0].current_x, '0.90');
   assert.equal(h.sent[0].detected_at, '2026-10-02 23:00:00');
   assert.equal(h.sheetCalls.reads, 1, 'a timer snapshot should use one bulk Sheet read');
 });
 
-test('latest sample gap over 90 minutes resets the Sheet averaging window', () => {
+test('earlier critical samples do not affect the latest normal sample after a gap', () => {
   const h = harness();
+  h.setNow('2026-10-02T23:00:00+07:00');
   h.sheetRows.push(
     ['2026-10-02', '16:00:00', 5, 0, 0, 13.2],
     ['2026-10-02', '17:00:00', 5, 0, 0, 13.2],
@@ -494,13 +501,14 @@ test('latest sample gap over 90 minutes resets the Sheet averaging window', () =
 
 test('Sheet Date objects, fractional times and duplicate timestamps normalize consistently', () => {
   const h = harness();
+  h.setNow('2026-10-02T21:00:00+07:00');
   h.sheetRows.push(
     [new Date('2026-10-02T00:00:00+07:00'), 21 / 24, 0, 0, 0, 13.2],
     [new Date('2026-10-02T00:00:00+07:00'), 21 / 24, 0.9, 0, 0, 13.2],
   );
   h.tick();
   assert.equal(h.sent.length, 1);
-  assert.equal(h.sent[0].avg_x, '0.90', 'a timestamp counts once, keeping its last valid row');
+  assert.equal(h.sent[0].current_x, '0.90', 'a timestamp counts once, keeping its last valid row');
   assert.equal(h.sent[0].detected_at, '2026-10-02 21:00:00');
 });
 
@@ -571,11 +579,12 @@ test('different Message IDs at the same timestamp do not fabricate an inclinatio
   h.process({ time: '09:00:00', x: 0.8 });
   h.process({ time: '09:00:00', x: 0.8 });
   h.send();
-  assert.equal(h.sent.length, 0, 'unique average is (0 + 0 + 0.8) / 3, below 0.5');
+  assert.equal(h.sent.length, 1, 'the unique latest critical sample sends immediately');
+  assert.equal(h.sent[0].relative_tilt, '0.80°');
   h.tick();
   h.process({ time: '09:00:00', x: 0.8 });
   h.send();
-  assert.equal(h.sent.length, 0);
+  assert.equal(h.sent.length, 1, 'same-time copies cannot trigger a second notification');
 });
 
 test('a reused earlier row cannot override the last physical row at the same timestamp', () => {
@@ -604,4 +613,52 @@ test('a same-time critical payload written above the winning normal row sends no
   h.tick();
   assert.equal(h.sent.length, 0);
   assert.equal(h.context.diagnoseEmailAlertService().currentLevel, 'normal');
+});
+
+test('legacy zero defaults remain unconfirmed and setup preserves existing reference properties', () => {
+  const h = harness({ ALERT_BASELINE_CONFIRMED: null });
+  assert.equal(h.context.getEmailAlertConfig_(h.properties).baseline, null);
+  h.context.setupEmailAlertService();
+  assert.equal(h.values.ALERT_INITIAL_X, '0');
+  assert.equal(h.values.ALERT_INITIAL_Y, '0');
+  assert.equal(h.properties.getProperty('ALERT_BASELINE_CONFIRMED'), null);
+  h.process({ x: 5, battery: 12 });
+  h.send();
+  assert.equal(h.sent[0].alert_count, '1');
+  assert.equal(h.sent[0].relative_tilt, 'Unavailable');
+  h.properties.setProperty('ALERT_BASELINE_CONFIRMED', 'true');
+  const config = h.context.getEmailAlertConfig_(h.properties);
+  assert.equal(config.baseline.x, 0);
+  assert.equal(config.baseline.y, 0);
+});
+
+test('stale critical telemetry suppresses retries and cannot be displayed as current', () => {
+  const h = harness();
+  h.process({ x: 0.9 });
+  h.failEmail(503);
+  assert.throws(() => h.send(), /EmailJS HTTP 503/);
+  h.advance(91 * MINUTE);
+  h.failEmail(200);
+  h.tick();
+  assert.equal(h.sent.length, 1);
+  const diagnostic = h.context.diagnoseEmailAlertService();
+  assert.equal(diagnostic.reason, 'STALE_SHEET_READING');
+  assert.equal(diagnostic.relativeTiltDegrees, null);
+  assert.equal(diagnostic.currentLevel, 'unavailable');
+  h.process({ x: 0.75 });
+  h.send();
+  assert.equal(h.sent[1].severity, 'CRITICAL');
+  assert.equal(h.sent[1].relative_tilt, '0.75°');
+});
+
+test('yaw reset at steady Roll and Legacy Pitch leaves the alert level unchanged', () => {
+  const h = harness({ ALERT_INITIAL_X: '2', ALERT_INITIAL_Y: '-3', ALERT_TILT_Z: '0.1' });
+  h.process({ x: 2, y: -3, z: 179 });
+  h.send();
+  h.advance(MINUTE);
+  h.process({ x: 2, y: -3, z: 0 });
+  h.send();
+  assert.equal(h.sent.length, 0);
+  assert.equal(h.context.diagnoseEmailAlertService().relativeTiltDegrees, 0);
+  assert.deepEqual(h.sheetRows.map(row => row[4]), [179, 0]);
 });

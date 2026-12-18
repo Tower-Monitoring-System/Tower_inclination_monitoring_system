@@ -1,24 +1,20 @@
-import { STATION_STATUS } from "../core/constants.js";
-import { createAlertConfiguration } from "../core/settingsDefaults.js?v=20260902.2";
-import {
-  assessOrientation,
-  calculateOrientationVector,
-  createRollingOrientationReadings,
-  formatTiltDirection
-} from "./orientationAveraging.js?v=20260902.2";
+import { STATION_STATUS } from "../core/constants.js?v=20261218.1";
+import { createAlertConfiguration } from "../core/settingsDefaults.js?v=20261218.1";
+import { GravityTilt } from "./gravityTilt.js?v=20261218.1";
 
+const DIRECTION_LABELS = ["+X", "+X / +Y", "+Y", "−X / +Y", "−X", "−X / −Y", "−Y", "+X / −Y"];
 const VALID_PERIODS = new Set(["day", "month", "custom"]);
 
 function finiteAxis(value, fieldName) {
-  const parsed = Number(value);
-  if (!Number.isFinite(parsed) || parsed < -180 || parsed > 180) {
+  const parsed = typeof value === "string" && value.trim() ? Number(value.replace(",", ".")) : value;
+  if (!GravityTilt.isAngle(parsed)) {
     throw new TypeError(`${fieldName} must be a finite value between -180 and 180 degrees.`);
   }
   return parsed;
 }
 
 function validTimestamp(value) {
-  const timestamp = value instanceof Date ? value.getTime() : Number(value);
+  const timestamp = value instanceof Date ? value.getTime() : value;
   if (!Number.isFinite(timestamp) || timestamp < 0) {
     throw new TypeError("Tower reading timestamp is invalid.");
   }
@@ -30,7 +26,8 @@ function optionalBattery(value) {
     return null;
   }
   const parsed = typeof value === "string" ? Number(value.replace(",", ".")) : Number(value);
-  if (!Number.isFinite(parsed) || parsed < 0 || parsed > 24) {
+  if ((typeof value !== "string" && typeof value !== "number") ||
+      !Number.isFinite(parsed) || parsed < 0 || parsed > 24) {
     throw new TypeError("Battery voltage must be a finite value between 0 and 24 volts.");
   }
   return parsed;
@@ -85,7 +82,7 @@ export function normalizeTowerReading(packet) {
     stationId: packet.stationId.trim(),
     x: finiteAxis(packet.tiltX ?? packet.x, "X tilt"),
     y: finiteAxis(packet.tiltY ?? packet.y, "Y tilt"),
-    z: finiteAxis(packet.tiltZ ?? packet.z ?? 0, "Z tilt"),
+    z: finiteAxis(packet.tiltZ ?? packet.z, "Z yaw"),
     battery: optionalBattery(packet.battery ?? packet.voltage),
     date: optionalIsoDate(packet.date),
     timestamp: validTimestamp(packet.timestamp)
@@ -128,71 +125,46 @@ export function filterTowerReadings(readings, filter = {}) {
   });
 }
 
-export function calculateResultantTilt(reading, options = {}) {
-  if (!reading) {
-    return 0;
+export function latestFreshTowerReading(readings, now = Date.now()) {
+  let latest = null;
+  for (const reading of readings) {
+    if (GravityTilt.hasAngles(reading) && GravityTilt.isFresh(reading.timestamp, now) &&
+        (!latest || reading.timestamp >= latest.timestamp)) latest = reading;
   }
-  return calculateOrientationVector(
-    { ...reading, timestamp: reading.timestamp ?? 0 },
-    options.calibration,
-    options.axisMapping
-  ).tiltDegrees;
+  return latest;
 }
 
-export function calculateTiltDirection(reading, options = {}) {
-  if (!reading) {
-    return "No direction";
-  }
-  return formatTiltDirection(calculateOrientationVector(
-    { ...reading, timestamp: reading.timestamp ?? 0 },
-    options.calibration,
-    options.axisMapping
-  ));
+function formatTiltDirection(orientation) {
+  if (!Number.isFinite(orientation?.directionRadians)) return "No direction";
+  const angle = orientation.directionRadians * (180 / Math.PI);
+  const sector = (Math.round(angle / 45) + DIRECTION_LABELS.length) % DIRECTION_LABELS.length;
+  return `Toward ${DIRECTION_LABELS[sector]}`;
 }
 
-export function getTowerSeverity(assessment, online = true) {
-  if (!online) {
-    return STATION_STATUS.OFFLINE;
-  }
-  if (assessment?.level === "critical") {
-    return STATION_STATUS.ALERT;
-  }
-  if (assessment?.level === "warning") {
-    return STATION_STATUS.WARNING;
-  }
+function getTowerSeverity(assessment, online) {
+  if (!online) return STATION_STATUS.OFFLINE;
+  if (!assessment) return STATION_STATUS.UNAVAILABLE;
+  if (assessment.level === "critical") return STATION_STATUS.ALERT;
+  if (assessment.level === "warning") return STATION_STATUS.WARNING;
   return STATION_STATUS.NORMAL;
 }
 
 export function createTowerViewModel(station, readings, options = {}) {
-  if (!station) {
-    return null;
-  }
-  const safeReadings = Array.isArray(readings) ? readings : [];
+  if (!station) return null;
   const configuration = options.configuration || createAlertConfiguration(options.settings);
-  const averagedReadings = createRollingOrientationReadings(safeReadings, {
-    calibration: configuration.calibration,
-    windowSize: options.windowSize,
-    maximumGapMs: options.maximumGapMs
-  });
-  const visibleReadings = options.filter
-    ? filterTowerReadings(averagedReadings, options.filter)
-    : averagedReadings;
-  const latest = visibleReadings.at(-1) || null;
-  const orientationVector = latest
-    ? calculateOrientationVector(latest, configuration.calibration)
-    : null;
-  const assessment = latest
-    ? assessOrientation(latest, configuration.inclination, configuration.calibration)
-    : null;
-  const resultant = orientationVector?.tiltDegrees || 0;
-
+  const safeReadings = Array.isArray(readings) ? readings : [];
+  const visibleReadings = options.filter ? filterTowerReadings(safeReadings, options.filter) : safeReadings;
+  const latest = latestFreshTowerReading(visibleReadings, options.now);
+  const orientation = GravityTilt.measure(latest, GravityTilt.referenceFrame(configuration.baseline));
+  const assessment = GravityTilt.assess(orientation, configuration.inclination);
   return Object.freeze({
     station,
     latest,
-    resultant,
-    orientationVector,
+    absoluteTiltDegrees: orientation?.absoluteTiltDegrees ?? null,
+    relativeTiltDegrees: orientation?.relativeTiltDegrees ?? null,
+    directionRadians: orientation?.directionRadians ?? null,
     assessment,
-    direction: formatTiltDirection(orientationVector),
+    direction: formatTiltDirection(orientation),
     status: getTowerSeverity(assessment, Boolean(station.online && latest))
   });
 }

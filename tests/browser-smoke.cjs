@@ -17,6 +17,8 @@ const sdk = `export function createClient() {
   }; } };
 }`;
 new (require('node:vm').Script)(sdk.replace('export function', 'function'));
+const monitoring = { baseline: { x: 0, y: 0 },
+  inclination: { x: 0.5, y: 0.5, criticalMultiplier: 1.5, relativeWarning: 0.5, relativeCritical: 0.75 } };
 const initialRows = [
   { Date: '2026-10-07', Time: '10:08:10', X: 2.65, Y: 3.76, Z: .79, Battery: 13.41 },
   { Date: '2026-10-07', Time: '10:08:20', X: 2.79, Y: 3.79, Z: .81, Battery: 13.41 },
@@ -69,12 +71,13 @@ const initialRows = [
         const data = towerId === 'TWR-02' ? [{ Date: '2026-10-07', Time: '10:08:30', X: 0, Y: 0, Z: 0, Battery: 12.5 }] : rows;
         return route.fulfill({ status: fail ? 502 : 200, contentType: 'application/json', headers: { 'Access-Control-Allow-Origin': '*' },
           body: JSON.stringify(fail ? { ok: false, error: 'Sensor data source is unavailable.' }
-            : { ok: true, data, meta: { towerId, generatedAt: new Date().toISOString() } }) });
+            : { ok: true, data, meta: { towerId, monitoring: towerId === "TWR-01" ? monitoring : null, generatedAt: new Date().toISOString() } }) });
       }
       // Fonts and unrelated CDNs are intentionally offline in this smoke run.
       return route.fulfill({ contentType: 'text/css', body: '' });
     });
     page = await context.newPage();
+    await page.clock.setFixedTime(new Date("2026-10-07T10:09:00+07:00"));
     page.on('console', message => { if (message.type() === 'error') consoleErrors.push(message.text()); });
     page.on('pageerror', error => errors.push(error.message));
     await page.goto(origin + '/index.html', { waitUntil: 'domcontentloaded' });
@@ -83,7 +86,7 @@ const initialRows = [
       await page.locator(`[data-nav-target="${view}"]`).first().click();
     }
     releaseInitial();
-    await page.waitForFunction(() => document.querySelector('#towerCurrentX')?.textContent === '2.76°');
+    await page.waitForFunction(() => document.querySelector('#towerCurrentX')?.textContent === '2.84°');
     assert.equal(calls.length, 1, 'first load and navigation must share one source request');
     await page.locator('[data-nav-target="Alerts"]').first().click();
     assert.equal(await page.locator('#alertsTableBody > tr:not(.alerts-detail-row)').count(), 1);
@@ -94,12 +97,12 @@ const initialRows = [
     // Wait on the actual 15-second poll, with no MQTT or manual navigation.
     await page.waitForFunction(() => document.querySelector('#sensorTableBody')?.textContent.includes('10:08:40'), null, { timeout: 25000 });
     await page.locator('[data-nav-target="Towers"]').first().click();
-    await page.waitForFunction(() => document.querySelector('#towerCurrentX')?.textContent === '2.92°');
+    await page.waitForFunction(() => document.querySelector('#towerCurrentX')?.textContent === '3.12°');
 
     fail = true;
     await page.locator('#towerRefreshButton').click();
     await page.waitForFunction(() => !document.querySelector('#towerErrorBanner').hidden);
-    assert.equal(await page.locator('#towerCurrentX').textContent(), '2.92°');
+    assert.equal(await page.locator('#towerCurrentX').textContent(), '3.12°');
     fail = false;
     await page.locator('#towerRefreshButton').click();
     await page.waitForFunction(() => document.querySelector('#towerErrorBanner').hidden);
@@ -107,9 +110,16 @@ const initialRows = [
     await page.waitForFunction(() => document.querySelector('#towerCurrentBattery')?.textContent === '12.50 V');
     assert.equal(await page.locator('#towerCurrentX').textContent(), '0.00°');
     await page.locator('#towerSelect').selectOption('TWR-01');
-    await page.waitForFunction(() => document.querySelector('#towerCurrentX')?.textContent === '2.92°');
+    await page.waitForFunction(() => document.querySelector('#towerCurrentX')?.textContent === '3.12°');
+    await page.locator('[data-nav-target="System settings"]').first().click();
+    assert.equal(await page.locator('[data-monitoring-value="baseline.x"]').inputValue(), '0');
+    assert.equal(await page.locator('[data-monitoring-value="baseline.x"]').getAttribute('readonly'), '');
+    await page.locator('[data-nav-target="Towers"]').first().click();
+    await page.clock.setFixedTime(new Date("2026-10-07T12:00:00+07:00"));
+    await page.locator('#towerRefreshButton').click();
+    await page.waitForFunction(() => document.querySelector('#towerCurrentX')?.textContent === '—');
     assert.deepEqual(errors, []);
-    console.log('BROWSER_SMOKE_OK: first load, navigation, polling, stale retention, recovery, tower switching; source requests=' + calls.length);
+    console.log('BROWSER_SMOKE_OK: first load, navigation, polling, history retention, recovery, tower switching, confirmed baseline, stale readings; source requests=' + calls.length);
   } catch (error) {
     console.error('BROWSER_DIAGNOSTICS', consoleErrors);
     console.error('BROWSER_PAGE', page?.url());

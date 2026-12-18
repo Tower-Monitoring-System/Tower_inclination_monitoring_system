@@ -1,3 +1,142 @@
+// BEGIN GENERATED GRAVITY TILT
+const GravityTilt = (() => {
+  const radiansPerDegree = Math.PI / 180;
+  const degreesPerRadian = 180 / Math.PI;
+  const directionEpsilon = 1e-12;
+  const maximumAgeMs = 90 * 60 * 1000;
+  const futureToleranceMs = 60 * 1000;
+  const defaults = Object.freeze({
+    x: 0.5, y: 0.5, criticalMultiplier: 1.5, relativeWarning: 0.5, relativeCritical: 0.75
+  });
+
+  function isAngle(value) {
+    return Number.isFinite(value) && value >= -180 && value <= 180;
+  }
+
+  function hasAngles(reading) {
+    return isAngle(reading?.x) && isAngle(reading?.y);
+  }
+
+  function gravity(reading) {
+    if (!hasAngles(reading)) return null;
+    const roll = reading.x * radiansPerDegree;
+    const pitch = reading.y * radiansPerDegree;
+    // Legacy pitch extends through the inverted hemisphere. Roll supplies the sign of Z.
+    const yz = Math.abs(Math.cos(pitch));
+    return {
+      x: Math.sin(pitch),
+      y: Math.sin(roll) * yz,
+      z: Math.cos(roll) * yz
+    };
+  }
+
+  function dot(a, b) {
+    return a.x * b.x + a.y * b.y + a.z * b.z;
+  }
+
+  function cross(a, b) {
+    return {
+      x: a.y * b.z - a.z * b.y,
+      y: a.z * b.x - a.x * b.z,
+      z: a.x * b.y - a.y * b.x
+    };
+  }
+
+  function unit(v) {
+    const length = Math.hypot(v.x, v.y, v.z);
+    return { x: v.x / length, y: v.y / length, z: v.z / length };
+  }
+
+  function referenceFrame(baseline) {
+    const vertical = gravity(baseline);
+    if (!vertical) return null;
+    const nodeX = { x: 1, y: 0, z: 0 };
+    const nodeY = { x: 0, y: 1, z: 0 };
+    // Anchor the chart to projected Node +X. At its pole, use Node +Y to define the plane.
+    const normal = cross(vertical, nodeX);
+    const x = Math.hypot(normal.x, normal.y, normal.z) > directionEpsilon
+      ? unit(cross(normal, vertical))
+      : unit(cross(nodeY, vertical));
+    return { vertical, x, y: unit(cross(vertical, x)) };
+  }
+
+  function measure(reading, frame = null) {
+    const current = gravity(reading);
+    if (!current) return null;
+    const absoluteTiltDegrees = Math.atan2(Math.hypot(current.x, current.y), current.z) * degreesPerRadian;
+    if (!frame) return { absoluteTiltDegrees, relativeTiltDegrees: null, directionRadians: null, components: null };
+
+    const normal = cross(frame.vertical, current);
+    const sine = Math.hypot(normal.x, normal.y, normal.z);
+    const cosine = dot(frame.vertical, current);
+    const relativeTiltDegrees = Math.atan2(sine, cosine) * degreesPerRadian;
+    if (sine <= directionEpsilon) {
+      // Collinear vectors have no direction in the reference plane.
+      const components = cosine > 0 ? { x: 0, y: 0 } : null;
+      return { absoluteTiltDegrees, relativeTiltDegrees, directionRadians: null, components };
+    }
+
+    const alongX = dot(current, frame.x);
+    const alongY = dot(current, frame.y);
+    const planarLength = Math.hypot(alongX, alongY);
+    const directionRadians = Math.atan2(alongY, alongX);
+    // Keep the threshold names tied to the telemetry fields: Roll (X) tips toward +Y,
+    // Legacy Pitch (Y) tips toward +X. Resolve the angular displacement in that frame.
+    const components = {
+      x: relativeTiltDegrees * (alongY / planarLength),
+      y: relativeTiltDegrees * (alongX / planarLength)
+    };
+    return { absoluteTiltDegrees, relativeTiltDegrees, directionRadians, components };
+  }
+
+  function level(value, warning, critical) {
+    // Inclusive boundaries tolerate floating-point error in vector reconstruction.
+    if (value >= critical - 1e-12) return "critical";
+    return value >= warning - 1e-12 ? "warning" : "normal";
+  }
+
+  function assess(measurement, thresholds = defaults) {
+    if (!Number.isFinite(measurement?.relativeTiltDegrees)) return null;
+    const { components, relativeTiltDegrees } = measurement;
+    const { x, y, criticalMultiplier, relativeWarning, relativeCritical } = thresholds;
+    const candidates = [
+      ["x", Math.abs(components?.x ?? 0), x, x * criticalMultiplier],
+      ["y", Math.abs(components?.y ?? 0), y, y * criticalMultiplier],
+      ["relative", relativeTiltDegrees, relativeWarning, relativeCritical]
+    ];
+    const levels = {};
+    let highest = null;
+    let priority = -1;
+    for (const [axis, value, threshold, criticalThreshold] of candidates) {
+      const severity = level(value, threshold, criticalThreshold);
+      const rank = severity === "critical" ? 2 : severity === "warning" ? 1 : 0;
+      const ratio = value / (rank === 2 ? criticalThreshold : threshold);
+      levels[axis] = severity;
+      if (rank > priority || (rank === priority && ratio > highest.ratio + 1e-12)) {
+        highest = { axis, value, threshold, criticalThreshold, level: severity, ratio };
+        priority = rank;
+      }
+    }
+    return { ...highest, components, levels };
+  }
+
+  function isFresh(timestamp, now) {
+    return isPlausibleTimestamp(timestamp, now) && now - timestamp <= maximumAgeMs;
+  }
+
+  function isPlausibleTimestamp(timestamp, now) {
+    return Number.isFinite(timestamp) && timestamp >= 0 && timestamp <= now + futureToleranceMs;
+  }
+
+  function timestamp(date, time) {
+    // Master writes Vietnam civil time, independent of the viewer's time zone.
+    return Date.parse(date + "T" + time + "+07:00");
+  }
+
+  return Object.freeze({ defaults, hasAngles, isAngle, gravity, referenceFrame, measure, assess, isFresh, isPlausibleTimestamp, timestamp });
+})();
+// END GENERATED GRAVITY TILT
+
 var REQUIRED_HEADERS = Object.freeze(["Date", "Time", "X", "Y", "Z", "Battery"]);
 var MAXIMUM_ROWS = 20000;
 var SENSOR_READ_CHUNK_ROWS = 20000;
@@ -25,19 +164,17 @@ var ALERT_EMAIL_RECHECK_MINUTES_PROPERTY = "ALERT_EMAIL_RECHECK_MINUTES";
 
 var ALERT_INITIAL_X_PROPERTY = "ALERT_INITIAL_X";
 var ALERT_INITIAL_Y_PROPERTY = "ALERT_INITIAL_Y";
-var ALERT_INITIAL_Z_PROPERTY = "ALERT_INITIAL_Z";
+var ALERT_BASELINE_CONFIRMED_PROPERTY = "ALERT_BASELINE_CONFIRMED";
 var ALERT_TILT_X_PROPERTY = "ALERT_TILT_X";
 var ALERT_TILT_Y_PROPERTY = "ALERT_TILT_Y";
-var ALERT_TILT_Z_PROPERTY = "ALERT_TILT_Z";
+var ALERT_RELATIVE_WARNING_PROPERTY = "ALERT_RELATIVE_TILT_WARNING";
+var ALERT_RELATIVE_CRITICAL_PROPERTY = "ALERT_RELATIVE_TILT_CRITICAL";
 var ALERT_BATTERY_WARNING_PROPERTY = "ALERT_BATTERY_WARNING";
 var ALERT_BATTERY_CRITICAL_PROPERTY = "ALERT_BATTERY_CRITICAL";
 
 var ALERT_ENGINE_STATE_PROPERTY = "TOWER_ALERT_ENGINE_STATE_V1";
 var ALERT_EMAIL_QUEUE_PROPERTY = "TOWER_ALERT_EMAIL_QUEUE_V1";
 
-var ALERT_AVERAGE_WINDOW_SIZE = 3;
-var ALERT_MAXIMUM_WINDOW_GAP_MS = 90 * 60 * 1000;
-var ALERT_CRITICAL_MULTIPLIER = 1.5;
 var ALERT_RECENT_MESSAGE_ID_LIMIT = 96;
 var ALERT_EMAIL_QUEUE_LIMIT = 2;
 var ALERT_EMAIL_SEND_LEASE_MS = 60 * 1000;
@@ -189,13 +326,22 @@ function doPost(event) {
 
     var resolvedTowerId = requestedTower.provided ? requestedTower.value : sheet.getName();
 
+    var monitoring = null;
+    if (resolvedTowerId === TELEMETRY_TOWER_ID) {
+      try {
+        monitoring = getInclinationConfig_(snapshotScriptProperties_(properties));
+      } catch (error) {
+        // Keep history available when an operator has to correct Script Properties.
+        console.warn("[ALERT][CONFIG] " + error.message);
+      }
+    }
     var lastRow = sheet.getLastRow();
     var lastColumn = sheet.getLastColumn();
     if (lastRow < 1 || lastColumn < 1) {
       return jsonResponse_({
         ok: true,
         data: [],
-        meta: { received: 0, accepted: 0, rejected: 0, truncated: false, towerId: resolvedTowerId }
+        meta: { received: 0, accepted: 0, rejected: 0, truncated: false, towerId: resolvedTowerId, monitoring: monitoring }
       });
     }
 
@@ -220,7 +366,8 @@ function doPost(event) {
         rejected: snapshot.rejected,
         omitted: snapshot.validRows - snapshot.data.length,
         truncated: snapshot.truncated,
-        towerId: resolvedTowerId
+        towerId: resolvedTowerId,
+        monitoring: monitoring
       }
     });
   } catch (error) {
@@ -352,7 +499,7 @@ function appendTelemetry_(request, sheetId) {
 
     // Alert evaluation is local/persistent only: no external HTTP call while
     // the telemetry ScriptLock is held. Duplicate Message IDs are filtered by
-    // the alert engine so they cannot distort the 3-sample average.
+    // the alert engine so they cannot duplicate a state transition.
     if (textOutputIsOk_(response)) {
       try {
         processTelemetryForEmailAlerts_(validation.telemetry);
@@ -1296,18 +1443,8 @@ function formatTime_(hours, minutes, seconds) {
 }
 
 function normalizeNumber_(value, minimum, maximum) {
-  if (value === "" || value === null || value === undefined) {
-    return null;
-  }
-  var normalizedValue = value;
-  if (typeof value === "string") {
-    normalizedValue = value.trim();
-    if (normalizedValue.indexOf(",") >= 0 && normalizedValue.indexOf(".") < 0) {
-      normalizedValue = normalizedValue.replace(",", ".");
-    }
-  }
-  var parsed = typeof normalizedValue === "number" ? normalizedValue : Number(normalizedValue);
-  return isFinite(parsed) && parsed >= minimum && parsed <= maximum ? parsed : null;
+  var parsed = typeof value === "string" && value.trim() ? Number(value.replace(",", ".")) : value;
+  return Number.isFinite(parsed) && parsed >= minimum && parsed <= maximum ? parsed : null;
 }
 
 
@@ -1337,12 +1474,11 @@ function normalizeNumber_(value, minimum, maximum) {
 
 function setupEmailAlertService() {
   var properties = PropertiesService.getScriptProperties();
-  setDefaultScriptProperty_(properties, ALERT_INITIAL_X_PROPERTY, "0");
-  setDefaultScriptProperty_(properties, ALERT_INITIAL_Y_PROPERTY, "0");
-  setDefaultScriptProperty_(properties, ALERT_INITIAL_Z_PROPERTY, "0");
-  setDefaultScriptProperty_(properties, ALERT_TILT_X_PROPERTY, "0.5");
-  setDefaultScriptProperty_(properties, ALERT_TILT_Y_PROPERTY, "0.5");
-  setDefaultScriptProperty_(properties, ALERT_TILT_Z_PROPERTY, "0.5");
+  // Legacy defaults did not distinguish an unconfigured reference from confirmed zeros.
+  setDefaultScriptProperty_(properties, ALERT_TILT_X_PROPERTY, String(GravityTilt.defaults.x));
+  setDefaultScriptProperty_(properties, ALERT_TILT_Y_PROPERTY, String(GravityTilt.defaults.y));
+  setDefaultScriptProperty_(properties, ALERT_RELATIVE_WARNING_PROPERTY, String(GravityTilt.defaults.relativeWarning));
+  setDefaultScriptProperty_(properties, ALERT_RELATIVE_CRITICAL_PROPERTY, String(GravityTilt.defaults.relativeCritical));
   setDefaultScriptProperty_(properties, ALERT_BATTERY_WARNING_PROPERTY, "12.8");
   setDefaultScriptProperty_(properties, ALERT_BATTERY_CRITICAL_PROPERTY, "10.0");
   setDefaultScriptProperty_(properties, ALERT_EMAIL_RECHECK_MINUTES_PROPERTY,
@@ -1358,7 +1494,7 @@ function setupEmailAlertService() {
   // Validate the actual source before installing a timer. Setup preserves
   // existing state and the reminder clock; it must not erase all readings.
   var snapshot = loadLatestSheetAlertReadings_(config);
-  var current = assessCurrentEmailAlert_({ readings: snapshot.readings }, config);
+  var current = assessCurrentEmailAlert_({ latestReading: snapshot.latestReading }, config);
   setupEmailAlertTrigger_();
   properties.setProperty(EMAIL_ALERT_ENABLED_PROPERTY, "true");
 
@@ -1373,7 +1509,7 @@ function setupEmailAlertService() {
     recheckMinutes: config.recheckMinutes,
     triggerHandler: "recheckEmailAlerts",
     dataSource: "Google Sheets",
-    sampleCount: snapshot.readings.length,
+    sampleCount: Number(Boolean(snapshot.latestReading)),
     currentLevel: current ? current.level : "normal",
     inclinationThresholds: config.inclination,
     battery: config.battery
@@ -1444,9 +1580,8 @@ function testEmailJsConnection() {
     severity: "TEST",
     alert_count: "0",
     alert_message: "EmailJS connection test from Google Apps Script.",
-    avg_x: "--",
-    avg_y: "--",
-    avg_z: "--",
+    absolute_tilt: "--",
+    relative_tilt: "--",
     battery: "--"
   };
 
@@ -1501,7 +1636,7 @@ function diagnoseEmailAlertService() {
       }
     });
     result.privateKeyConfigured = Boolean(config.privateKey);
-    result.calibration = config.calibration;
+    result.baseline = config.baseline;
     result.inclinationThresholds = config.inclination;
     result.batteryThresholds = config.battery;
     result.pendingEmails = queue.length;
@@ -1519,18 +1654,20 @@ function diagnoseEmailAlertService() {
     } else {
       result.reason = "SHEET_READ_FAILED";
       var snapshot = loadLatestSheetAlertReadings_(config);
-      var current = assessCurrentEmailAlert_({ readings: snapshot.readings }, config);
-      result.sampleCount = snapshot.readings.length;
+      var current = assessCurrentEmailAlert_({ latestReading: snapshot.latestReading }, config);
+      result.sampleCount = Number(Boolean(snapshot.latestReading));
       result.validSheetRows = snapshot.validRows;
       result.rejectedSheetRows = snapshot.rejectedRows;
-      result.currentLevel = current ? current.level : "normal";
-      result.latestSampleAt = current ? current.reading.date + " " + current.reading.time : null;
-      result.average = current ? current.average : null;
-      result.tiltComponents = current ? current.inclination.components : null;
+      result.currentLevel = current?.level ?? "unavailable";
+      result.latestSampleAt = snapshot.latestReading
+        ? snapshot.latestReading.date + " " + snapshot.latestReading.time : null;
+      result.absoluteTiltDegrees = current?.measurement?.absoluteTiltDegrees ?? null;
+      result.relativeTiltDegrees = current?.measurement?.relativeTiltDegrees ?? null;
+      result.tiltComponents = current?.measurement?.components ?? null;
       result.batteryVoltage = current ? current.reading.battery : null;
       result.lastSendError = queue.length > 0 ? queue[queue.length - 1].lastError || null : null;
       result.ok = true;
-      result.reason = !current ? "NO_VALID_SHEET_READINGS"
+      result.reason = !current ? (snapshot.latestReading ? "STALE_SHEET_READING" : "NO_VALID_SHEET_READINGS")
         : current.level === "normal" ? "NORMAL"
           : queue.length > 0 ? "EMAIL_PENDING_OR_RETRYING"
             : state.currentLevel === "normal" ||
@@ -1561,10 +1698,11 @@ function loadLatestSheetAlertReadings_(config) {
   }
   var indexes = { Date: 0, Time: 1, X: 2, Y: 3, Z: 4, Battery: 5 };
   var timeZone = spreadsheet.getSpreadsheetTimeZone() || Session.getScriptTimeZone() || "Asia/Ho_Chi_Minh";
-  var readings = [];
+  var latestReading = null;
+  var now = Date.now();
   var validRows = 0;
   var rejectedRows = 0;
-  // Scan all rows in bounded bulk chunks; keep only the newest three samples.
+  // Scan all rows in bounded bulk chunks; keep only the newest valid sample.
   // Rows can be out of order because telemetry reuses blanks or is imported.
   for (var startRow = 1; startRow <= lastRow; startRow += rowCount) {
     var rowCount = Math.min(lastRow - startRow + 1, MAXIMUM_ROWS + (startRow === 1 ? 1 : 0));
@@ -1590,42 +1728,51 @@ function loadLatestSheetAlertReadings_(config) {
         x: normalized.X, y: normalized.Y, z: normalized.Z, battery: normalized.Battery
       };
       reading.timestampMs = telemetryTimestampMs_(reading);
-      var existingIndex = readings.findIndex(function (sample) {
-        return sample.timestampMs === reading.timestampMs;
-      });
-      if (existingIndex >= 0) {
-        // Same rule as the browser: the last valid row at a timestamp wins.
-        readings[existingIndex] = reading;
-      } else {
-        readings.push(reading);
-      }
-      readings.sort(function (left, right) { return left.timestampMs - right.timestampMs; });
-      if (readings.length > ALERT_AVERAGE_WINDOW_SIZE) {
-        readings.shift();
+      // Last valid physical row wins a timestamp tie. Ignore implausible future rows.
+      if (GravityTilt.isPlausibleTimestamp(reading.timestampMs, now) &&
+          (!latestReading || reading.timestampMs >= latestReading.timestampMs)) {
+        latestReading = reading;
       }
     }
   }
-  // The rolling average starts over after a >90-minute sample gap.
-  for (var index = readings.length - 1; index > 0; index -= 1) {
-    if (readings[index].timestampMs - readings[index - 1].timestampMs > ALERT_MAXIMUM_WINDOW_GAP_MS) {
-      readings = readings.slice(index);
-      break;
-    }
-  }
-  return { readings: readings, validRows: validRows, rejectedRows: rejectedRows };
+  return { latestReading: latestReading, validRows: validRows, rejectedRows: rejectedRows };
 }
 
-function getEmailAlertConfig_(properties) {
-  // Read config in one service call: a minute trigger must not spend dozens
-  // of PropertiesService calls while idle. Values remain fresh each execution.
-  var snapshot = (properties || PropertiesService.getScriptProperties()).getProperties();
-  var source = {
+function getInclinationConfig_(source) {
+  var defaults = GravityTilt.defaults;
+  var baseline = null;
+  if (parseBooleanProperty_(source.getProperty(ALERT_BASELINE_CONFIRMED_PROPERTY), false)) {
+    var x = finitePropertyNumber_(source, ALERT_INITIAL_X_PROPERTY, NaN, -180, 180);
+    var y = finitePropertyNumber_(source, ALERT_INITIAL_Y_PROPERTY, NaN, -180, 180);
+    baseline = { x: x, y: y };
+  }
+  var inclination = {
+    x: finitePropertyNumber_(source, ALERT_TILT_X_PROPERTY, defaults.x, 0.1, 90),
+    y: finitePropertyNumber_(source, ALERT_TILT_Y_PROPERTY, defaults.y, 0.1, 90),
+    criticalMultiplier: defaults.criticalMultiplier,
+    relativeWarning: finitePropertyNumber_(source, ALERT_RELATIVE_WARNING_PROPERTY, defaults.relativeWarning, 0.1, 180),
+    relativeCritical: finitePropertyNumber_(source, ALERT_RELATIVE_CRITICAL_PROPERTY, defaults.relativeCritical, 0.1, 180)
+  };
+  if (inclination.relativeCritical <= inclination.relativeWarning) {
+    throw new Error("ALERT_RELATIVE_TILT_CRITICAL must exceed ALERT_RELATIVE_TILT_WARNING.");
+  }
+  return { baseline: baseline, inclination: inclination };
+}
+
+function snapshotScriptProperties_(properties) {
+  // A single service call keeps frequent reads within the PropertiesService budget.
+  var snapshot = properties.getProperties();
+  return {
     getProperty: function (key) {
       return Object.prototype.hasOwnProperty.call(snapshot, key) ? snapshot[key] : null;
     }
   };
+}
 
+function getEmailAlertConfig_(properties) {
+  var source = snapshotScriptProperties_(properties || PropertiesService.getScriptProperties());
   var config = {
+    ...getInclinationConfig_(source),
     enabled: parseBooleanProperty_(
       source.getProperty(EMAIL_ALERT_ENABLED_PROPERTY),
       false
@@ -1640,17 +1787,6 @@ function getEmailAlertConfig_(properties) {
       source, ALERT_EMAIL_RECHECK_MINUTES_PROPERTY,
       ALERT_EMAIL_DEFAULT_RECHECK_MINUTES, 1, 525600
     ),
-    calibration: {
-      x: finitePropertyNumber_(source, ALERT_INITIAL_X_PROPERTY, 0, -180, 180),
-      y: finitePropertyNumber_(source, ALERT_INITIAL_Y_PROPERTY, 0, -180, 180),
-      z: finitePropertyNumber_(source, ALERT_INITIAL_Z_PROPERTY, 0, -180, 180)
-    },
-    inclination: {
-      x: finitePropertyNumber_(source, ALERT_TILT_X_PROPERTY, 0.5, 0.1, 90),
-      y: finitePropertyNumber_(source, ALERT_TILT_Y_PROPERTY, 0.5, 0.1, 90),
-      z: finitePropertyNumber_(source, ALERT_TILT_Z_PROPERTY, 0.5, 0.1, 90),
-      criticalMultiplier: ALERT_CRITICAL_MULTIPLIER
-    },
     battery: {
       warning: finitePropertyNumber_(
         source,
@@ -1710,11 +1846,10 @@ function finitePropertyNumber_(properties, key, fallback, minimum, maximum) {
 
 function defaultAlertEngineState_() {
   return {
-    version: 2,
+    version: 3,
     currentLevel: "normal",
     lastEmailSentAt: 0,
-    lastEvaluatedTimestampMs: 0,
-    readings: [],
+    latestReading: null,
     recentMessageIds: []
   };
 }
@@ -1736,12 +1871,9 @@ function loadAlertEngineState_(properties) {
         Number.isFinite(Number(parsed.lastEmailSentAt)) && Number(parsed.lastEmailSentAt) >= 0
           ? Number(parsed.lastEmailSentAt)
           : 0;
-      state.lastEvaluatedTimestampMs =
-        Number.isFinite(Number(parsed.lastEvaluatedTimestampMs)) &&
-        Number(parsed.lastEvaluatedTimestampMs) >= 0
-          ? Number(parsed.lastEvaluatedTimestampMs)
-          : 0;
-      state.readings = sanitizeAlertReadings_(parsed.readings);
+      // V2 stored a short list of raw readings. Preserve its latest valid sample and reminder clock.
+      var candidates = parsed.latestReading ? [parsed.latestReading] : parsed.readings;
+      state.latestReading = latestStoredAlertReading_(candidates);
       state.recentMessageIds = sanitizeRecentMessageIds_(parsed.recentMessageIds);
     }
     return state;
@@ -1751,32 +1883,17 @@ function loadAlertEngineState_(properties) {
   }
 }
 
-function sanitizeAlertReadings_(readings) {
-  if (!Array.isArray(readings)) {
-    return [];
-  }
-  return readings.filter(function (reading) {
-    return reading &&
-      typeof reading === "object" &&
-      Number.isFinite(Number(reading.timestampMs)) &&
-      Number.isFinite(Number(reading.x)) &&
-      Number.isFinite(Number(reading.y)) &&
-      Number.isFinite(Number(reading.z)) &&
-      Number.isFinite(Number(reading.battery));
-  }).map(function (reading) {
-    return {
-      messageId: String(reading.messageId || ""),
-      timestampMs: Number(reading.timestampMs),
-      date: String(reading.date || ""),
-      time: String(reading.time || ""),
-      x: Number(reading.x),
-      y: Number(reading.y),
-      z: Number(reading.z),
-      battery: Number(reading.battery)
-    };
-  }).sort(function (left, right) {
-    return left.timestampMs - right.timestampMs;
-  }).slice(-ALERT_AVERAGE_WINDOW_SIZE);
+function latestStoredAlertReading_(readings) {
+  if (!Array.isArray(readings)) return null;
+  var latest = null;
+  readings.forEach(function (reading) {
+    if (GravityTilt.hasAngles(reading) && Number.isFinite(reading.timestampMs) &&
+        GravityTilt.isAngle(reading.z) && Number.isFinite(reading.battery) &&
+        (!latest || reading.timestampMs >= latest.timestampMs)) {
+      latest = reading;
+    }
+  });
+  return latest;
 }
 
 function sanitizeRecentMessageIds_(messageIds) {
@@ -1846,28 +1963,18 @@ function applyTelemetryToAlertState_(telemetry, state, queue, config) {
     );
   }
 
+  var now = Date.now();
   var timestampMs = telemetryTimestampMs_(telemetry);
-  if (timestampMs === null) {
+  if (!GravityTilt.isFresh(timestampMs, now) ||
+      (state.latestReading && timestampMs < state.latestReading.timestampMs)) {
     return { state: state, queue: queue, changed: false };
   }
 
-  // Never let an old/backfilled sample roll the live alert state backward.
-  if (state.lastEvaluatedTimestampMs > 0 &&
-      timestampMs < state.lastEvaluatedTimestampMs) {
-    return { state: state, queue: queue, changed: false };
-  }
-
-  // A distinct Message ID can share a timestamp and reuse an earlier blank
-  // row. Resolve these uncommon ties from the Sheet, where the last physical
-  // row wins, rather than counting twice or choosing by arrival order.
-  if (state.readings.some(function (sample) {
-    return sample.timestampMs === timestampMs;
-  })) {
-    var snapshot = loadLatestSheetAlertReadings_(config);
-    state.readings = snapshot.readings;
-    state.lastEvaluatedTimestampMs = state.readings.length > 0
-      ? state.readings[state.readings.length - 1].timestampMs : 0;
-    return evaluateEmailAlertState_(state, queue, config, Date.now());
+  // A different message at the same timestamp can reuse an earlier blank row.
+  // Use the Sheet winner, regardless of arrival order.
+  if (state.latestReading?.timestampMs === timestampMs) {
+    state.latestReading = loadLatestSheetAlertReadings_(config).latestReading;
+    return evaluateEmailAlertState_(state, queue, config, now);
   }
 
   var reading = {
@@ -1881,49 +1988,24 @@ function applyTelemetryToAlertState_(telemetry, state, queue, config) {
     battery: telemetry.battery
   };
 
-  var lastReading = state.readings.length > 0
-    ? state.readings[state.readings.length - 1]
-    : null;
-  if (lastReading &&
-      timestampMs - lastReading.timestampMs > ALERT_MAXIMUM_WINDOW_GAP_MS) {
-    state.readings = [];
-  }
-
-  state.readings.push(reading);
-  state.readings.sort(function (left, right) {
-    return left.timestampMs - right.timestampMs;
-  });
-  if (state.readings.length > ALERT_AVERAGE_WINDOW_SIZE) {
-    state.readings = state.readings.slice(-ALERT_AVERAGE_WINDOW_SIZE);
-  }
-  state.lastEvaluatedTimestampMs = Math.max(
-    state.lastEvaluatedTimestampMs,
-    timestampMs
-  );
-
-  return evaluateEmailAlertState_(state, queue, config, Date.now());
+  state.latestReading = reading;
+  return evaluateEmailAlertState_(state, queue, config, now);
 }
 
-function assessCurrentEmailAlert_(state, config) {
-  if (state.readings.length === 0) {
-    return null;
-  }
-  var reading = state.readings[state.readings.length - 1];
-  var average = calculateAlertAverage_(state.readings, config.calibration);
-  var inclination = assessEmailInclination_(
-    average,
-    config.inclination,
-    config.calibration
-  );
+function assessCurrentEmailAlert_(state, config, now = Date.now()) {
+  var reading = state.latestReading;
+  if (!GravityTilt.isFresh(reading?.timestampMs, now)) return null;
+  var measurement = GravityTilt.measure(reading, GravityTilt.referenceFrame(config.baseline));
+  var inclination = GravityTilt.assess(measurement, config.inclination);
   var battery = assessEmailBattery_(reading.battery, config.battery);
-  var level = inclination.level === "critical" || battery.level === "critical"
+  var level = inclination?.level === "critical" || battery.level === "critical"
     ? "critical"
-    : inclination.level === "warning" || battery.level === "warning"
+    : inclination?.level === "warning" || battery.level === "warning"
       ? "warning"
       : "normal";
   return {
     reading: reading,
-    average: average,
+    measurement: measurement,
     level: level,
     warnings: buildActiveEmailWarnings_(inclination, battery, config),
     inclination: inclination
@@ -1931,7 +2013,7 @@ function assessCurrentEmailAlert_(state, config) {
 }
 
 function evaluateEmailAlertState_(state, queue, config, now) {
-  var current = assessCurrentEmailAlert_(state, config);
+  var current = assessCurrentEmailAlert_(state, config, now);
   var previousLevel = state.currentLevel;
   state.currentLevel = current ? current.level : "normal";
   if (state.currentLevel === "normal") {
@@ -1949,7 +2031,7 @@ function evaluateEmailAlertState_(state, queue, config, now) {
     (queue.length === 0 && (state.lastEmailSentAt === 0 || reminderDue));
   if (changed) {
     queue = enqueueEmailAlert_(queue, buildEmailAlertEvent_(
-      current.reading, current.average, current.warnings, config,
+      current.reading, current.measurement, current.warnings, config,
       transition || state.lastEmailSentAt === 0 ? "transition" : "reminder"
     ));
   }
@@ -1957,82 +2039,7 @@ function evaluateEmailAlertState_(state, queue, config, now) {
 }
 
 function telemetryTimestampMs_(telemetry) {
-  var date = String(telemetry.date || "");
-  var time = String(telemetry.time || "");
-  var timestamp = Date.parse(date + "T" + time + "+07:00");
-  return Number.isFinite(timestamp) ? timestamp : null;
-}
-
-function wrapAlertDegrees180_(value) {
-  return ((((Number(value) + 180) % 360) + 360) % 360) - 180;
-}
-
-function calculateAlertAverage_(readings, calibration) {
-  function average(values) {
-    return values.reduce(function (total, value) {
-      return total + value;
-    }, 0) / values.length;
-  }
-
-  function averageWrappedAxis(axis, reference) {
-    var previous = reference;
-    var unwrapped = readings.map(function (reading) {
-      var current = previous +
-        wrapAlertDegrees180_(Number(reading[axis]) - previous);
-      previous = current;
-      return current;
-    });
-    return wrapAlertDegrees180_(average(unwrapped));
-  }
-
-  return {
-    x: averageWrappedAxis("x", calibration.x),
-    y: averageWrappedAxis("y", calibration.y),
-    z: average(readings.map(function (reading) {
-      return Number(reading.z);
-    })),
-    sampleCount: readings.length
-  };
-}
-
-function assessEmailInclination_(average, thresholds, calibration) {
-  var components = {
-    x: Math.abs(wrapAlertDegrees180_(average.x - calibration.x)),
-    y: Math.abs(wrapAlertDegrees180_(average.y - calibration.y)),
-    z: Math.abs(average.z - calibration.z)
-  };
-  var axes = ["x", "y", "z"];
-  var ranked = axes.map(function (axis, priority) {
-    var threshold = Number(thresholds[axis]);
-    return {
-      axis: axis,
-      priority: priority,
-      value: components[axis],
-      threshold: threshold,
-      ratio: components[axis] / threshold
-    };
-  }).sort(function (left, right) {
-    var difference = right.ratio - left.ratio;
-    return Math.abs(difference) > 1e-10
-      ? difference
-      : left.priority - right.priority;
-  });
-
-  var highest = ranked[0];
-  var level = highest.ratio >= thresholds.criticalMultiplier
-    ? "critical"
-    : highest.ratio >= 1
-      ? "warning"
-      : "normal";
-
-  return {
-    level: level,
-    axis: highest.axis,
-    value: highest.value,
-    threshold: highest.threshold,
-    criticalThreshold: highest.threshold * thresholds.criticalMultiplier,
-    components: components
-  };
+  return GravityTilt.timestamp(telemetry.date, telemetry.time);
 }
 
 function assessEmailBattery_(voltage, thresholds) {
@@ -2064,12 +2071,13 @@ function assessEmailBattery_(voltage, thresholds) {
 function buildActiveEmailWarnings_(inclination, battery, config) {
   var warnings = [];
 
-  if (inclination.level !== "normal") {
+  if (inclination && inclination.level !== "normal") {
     warnings.push({
       type: "inclination",
       severity: inclination.level.toUpperCase(),
       title: "Inclination " + titleCase_(inclination.level),
-      axis: inclination.axis.toUpperCase(),
+      metric: inclination.axis === "relative" ? "Relative tilt"
+        : inclination.axis === "x" ? "X-axis inclination" : "Y-axis inclination",
       value: inclination.value,
       threshold: inclination.threshold,
       criticalThreshold: inclination.criticalThreshold
@@ -2090,7 +2098,7 @@ function buildActiveEmailWarnings_(inclination, battery, config) {
   return warnings;
 }
 
-function buildEmailAlertEvent_(reading, average, warnings, config, reason) {
+function buildEmailAlertEvent_(reading, measurement, warnings, config, reason) {
   var overallSeverity = warnings.some(function (warning) {
     return warning.severity === "CRITICAL";
   }) ? "CRITICAL" : "WARNING";
@@ -2108,7 +2116,7 @@ function buildEmailAlertEvent_(reading, average, warnings, config, reason) {
     if (warning.type === "inclination") {
       var lines = [
         (index + 1) + ". " + warning.title,
-        warning.axis + "-axis inclination reached " +
+        warning.metric + " reached " +
           warning.value.toFixed(2) + "°."
       ];
       if (warning.severity === "CRITICAL") {
@@ -2157,12 +2165,11 @@ function buildEmailAlertEvent_(reading, average, warnings, config, reason) {
     warningSections.join("\n\n"),
     "",
     "Current measurements:",
-    "Latest X: " + Number(reading.x).toFixed(2) + "°",
-    "Latest Y: " + Number(reading.y).toFixed(2) + "°",
-    "Latest Z: " + Number(reading.z).toFixed(2) + "°",
-    "Average X: " + average.x.toFixed(2) + "°",
-    "Average Y: " + average.y.toFixed(2) + "°",
-    "Average Z: " + average.z.toFixed(2) + "°",
+    "Latest X (Roll): " + Number(reading.x).toFixed(2) + "°",
+    "Latest Y (Legacy Pitch): " + Number(reading.y).toFixed(2) + "°",
+    "Latest Z (Relative Yaw): " + Number(reading.z).toFixed(2) + "°",
+    "Absolute tilt: " + formatEmailAngle_(measurement?.absoluteTiltDegrees),
+    "Relative tilt: " + formatEmailAngle_(measurement?.relativeTiltDegrees),
     "Battery: " + Number(reading.battery).toFixed(2) + " V"
   ].join("\n");
 
@@ -2185,15 +2192,18 @@ function buildEmailAlertEvent_(reading, average, warnings, config, reason) {
       alert_reason: reason || "transition",
       alert_count: String(warnings.length),
       alert_message: warningSections.join("\n\n"),
-      avg_x: average.x.toFixed(2),
-      avg_y: average.y.toFixed(2),
-      avg_z: average.z.toFixed(2),
+      absolute_tilt: formatEmailAngle_(measurement?.absoluteTiltDegrees),
+      relative_tilt: formatEmailAngle_(measurement?.relativeTiltDegrees),
       current_x: Number(reading.x).toFixed(2),
       current_y: Number(reading.y).toFixed(2),
       current_z: Number(reading.z).toFixed(2),
       battery: Number(reading.battery).toFixed(2)
     }
   };
+}
+
+function formatEmailAngle_(value) {
+  return Number.isFinite(value) ? value.toFixed(2) + "°" : "Unavailable";
 }
 
 function titleCase_(value) {
@@ -2277,10 +2287,7 @@ function leaseNextEmailAlert_(properties, config, refreshFromSheet) {
     config = config || getEmailAlertConfig_(properties);
     var state = loadAlertEngineState_(properties);
     if (refreshFromSheet) {
-      var snapshot = loadLatestSheetAlertReadings_(config);
-      state.readings = snapshot.readings;
-      state.lastEvaluatedTimestampMs = state.readings.length > 0
-        ? state.readings[state.readings.length - 1].timestampMs : 0;
+      state.latestReading = loadLatestSheetAlertReadings_(config).latestReading;
     }
     var result = evaluateEmailAlertState_(state, loadEmailAlertQueue_(properties), config, now);
     var queue = result.queue;
@@ -2288,9 +2295,7 @@ function leaseNextEmailAlert_(properties, config, refreshFromSheet) {
     console.log("[ALERT][CHECK] " + JSON.stringify({
       source: refreshFromSheet ? "Google Sheets" : "Telemetry",
       currentLevel: state.currentLevel,
-      sampleCount: state.readings.length,
-      latestSampleAt: state.readings.length > 0
-        ? state.readings[state.readings.length - 1].date + " " + state.readings[state.readings.length - 1].time : null,
+      latestSampleAt: state.latestReading ? state.latestReading.date + " " + state.latestReading.time : null,
       recheckMinutes: config.recheckMinutes,
       lastEmailSentAt: state.lastEmailSentAt || null,
       pendingEmails: queue.length
@@ -2326,7 +2331,7 @@ function leaseNextEmailAlert_(properties, config, refreshFromSheet) {
     var current = assessCurrentEmailAlert_(result.state, config);
     // Rebuild on every attempt: never resend stale values from an old event.
     queue[eventIndex].templateParams = buildEmailAlertEvent_(
-      current.reading, current.average, current.warnings, config, queue[eventIndex].reason
+      current.reading, current.measurement, current.warnings, config, queue[eventIndex].reason
     ).templateParams;
     queue[eventIndex].status = "sending";
     queue[eventIndex].leaseToken = token;

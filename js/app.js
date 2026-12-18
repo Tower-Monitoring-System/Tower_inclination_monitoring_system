@@ -1,16 +1,16 @@
 import { Dashboard } from "./components/Dashboard.js?v=20261007.1";
-import { DASHBOARD_ACTION } from "./core/constants.js";
-import { AlertsPage } from "./pages/alertsPage.js?v=20261007.1";
+import { DASHBOARD_ACTION } from "./core/constants.js?v=20261218.1";
+import { AlertsPage } from "./pages/alertsPage.js?v=20261218.1";
 import { ListPage } from "./pages/listPage.js?v=20261007.1";
-import { SettingsPage } from "./pages/settingsPage.js?v=20260902.1";
-import { TowersPage } from "./pages/towersPage.js?v=20261007.1";
-import { AlertService } from "./services/alertService.js?v=20261007.1";
+import { SettingsPage } from "./pages/settingsPage.js?v=20261218.1";
+import { TowersPage } from "./pages/towersPage.js?v=20261218.1";
+import { AlertService } from "./services/alertService.js?v=20261218.1";
 import { AuthService } from "./services/authService.js?v=20260901.1";
-import { Esp32SettingsAdapter } from "./services/esp32SettingsAdapter.js?v=20260902.4";
+import { Esp32SettingsAdapter } from "./services/esp32SettingsAdapter.js?v=20261218.1";
 import { MqttService } from "./services/mqttService.js?v=20261007.1";
-import { SensorDataService } from "./services/sensorDataService.js?v=20261007.1";
-import { SettingsService } from "./services/settingsService.js?v=20260902.4";
-import { TowerHistoryService } from "./services/towerHistoryService.js?v=20261007.1";
+import { SensorDataService } from "./services/sensorDataService.js?v=20261218.1";
+import { SettingsService } from "./services/settingsService.js?v=20261218.1";
+import { TowerHistoryService } from "./services/towerHistoryService.js?v=20261218.1";
 import { TowerRegistryService } from "./services/towerRegistryService.js?v=20260824.1";
 
 let dashboard;
@@ -141,10 +141,12 @@ async function bootstrap() {
     towersPage = new TowersPage({
       onToast: (message, type) => dashboard.showToast(message, type),
       historyService: new TowerHistoryService(sensorDataService),
+      onMonitoringChange: () => settingsPage?.renderMonitoringConfiguration(),
       towerRegistryService,
       settingsService
     });
     settingsPage = new SettingsPage(settingsService, {
+      getMonitoring: () => towersPage.getSelectedMonitoringConfiguration(),
       onToast: (message, type) => dashboard.showToast(message, type),
       onSaved: () => alertsPage.refresh({ automatic: true }),
       towerRegistryService

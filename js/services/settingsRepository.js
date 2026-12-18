@@ -1,4 +1,4 @@
-import { STORAGE_KEYS } from "../core/constants.js";
+import { STORAGE_KEYS } from "../core/constants.js?v=20261218.1";
 export class SettingsRepository {
   constructor(browserWindow = window) {
     this.window = browserWindow;
@@ -17,6 +17,9 @@ export class SettingsRepository {
 
   save(settings) {
     const safeSettings = JSON.parse(JSON.stringify(settings));
+    // Monitoring configuration comes from the authenticated snapshot for the selected tower.
+    delete safeSettings.calibration;
+    delete safeSettings.tiltThresholds;
     delete safeSettings.wifi?.password;
     delete safeSettings.accessPoint?.password;
     try {

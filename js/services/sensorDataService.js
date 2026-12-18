@@ -1,6 +1,7 @@
-import { SENSOR_DATA_CONFIG } from "../core/config.js?v=20261007.1";
+import { GravityTilt } from "../logic/gravityTilt.js?v=20261218.1";
+import { SENSOR_DATA_CONFIG } from "../core/config.js?v=20261218.1";
 import { SUPABASE_CONFIG } from "../core/supabaseConfig.js";
-import { normalizeSensorListPayload } from "../logic/sensorDataProcessor.js";
+import { normalizeSensorListPayload } from "../logic/sensorDataProcessor.js?v=20261218.1";
 import { getSupabaseClient } from "./supabaseClient.js?v=20260901.1";
 
 export class SensorDataRequestError extends Error {
@@ -206,7 +207,8 @@ export class SensorDataService {
             ? payload.meta.generatedAt
             : new Date().toISOString(),
           towerId: options.towerId || payload?.meta?.towerId || null,
-          truncated: payload?.meta?.truncated === true
+          truncated: payload?.meta?.truncated === true,
+          monitoring: readMonitoring(payload?.meta?.monitoring)
         })
       });
     } catch (error) {
@@ -240,4 +242,16 @@ export class SensorDataService {
     });
     this.entries.clear();
   }
+}
+
+function readMonitoring(monitoring) {
+  const { baseline, inclination } = monitoring || {};
+  if (!inclination) return null;
+  const { x, y, criticalMultiplier, relativeWarning, relativeCritical } = inclination;
+  if (![x, y, criticalMultiplier, relativeWarning, relativeCritical]
+    .every(value => Number.isFinite(value) && value > 0) || relativeCritical <= relativeWarning) return null;
+  return Object.freeze({
+    baseline: GravityTilt.hasAngles(baseline) ? Object.freeze({ x: baseline.x, y: baseline.y }) : null,
+    inclination: Object.freeze({ x, y, criticalMultiplier, relativeWarning, relativeCritical })
+  });
 }
