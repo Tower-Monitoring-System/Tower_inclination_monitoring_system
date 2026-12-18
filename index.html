@@ -12,7 +12,7 @@
   <link rel="stylesheet" href="./css/dashboard.css?v=20260901.1" />
   <link rel="stylesheet" href="./css/list.css?v=20260824.6" />
   <link rel="stylesheet" href="./css/alerts.css?v=20260824.3" />
-  <link rel="stylesheet" href="./css/towers.css?v=20260901.3" />
+  <link rel="stylesheet" href="./css/towers.css?v=20261220.2" />
   <link rel="stylesheet" href="./css/settings.css?v=20260827.1" />
 </head>
 <body class="dashboard-loading" data-page="dashboard">
@@ -216,7 +216,8 @@
                     <strong id="towerSelectedName">No tower selected</strong>
                     <span><b id="towerSelectedId">—</b> · <span id="towerSelectedLocation">No location available</span></span>
                     <span class="tower-selected-battery">Battery <b id="towerCurrentBattery">—</b></span>
-                    <small class="tower-status-badge offline" id="towerSelectedStatus">Offline</small>
+                    <small class="tower-status-badge unavailable" id="towerSelectedStatus">Unavailable</small>
+                    <small id="towerLiveNote" hidden>No recent data</small>
                   </div>
                 </div>
               </article>
@@ -245,7 +246,7 @@
               <article class="tower-summary-card resultant" id="towerResultantCard">
                 <p>Average Physical Tilt</p>
                 <strong id="towerResultant">—</strong>
-                <span>From confirmed baseline</span>
+                <span title="Angle from the confirmed baseline">From Roll / Pitch</span>
                 <i class="tower-metric-icon" aria-hidden="true">◎</i>
               </article>
             </section>
@@ -311,7 +312,7 @@
                     <h2 id="towerVectorTitle">Average 3-Axis Orientation (X, Y, Z)</h2>
                     <span id="towerLastReading">No sensor reading received yet</span>
                   </div>
-                  <span class="tower-chart-legend axis-legend"><i class="x"></i>X Roll<i class="y"></i>Y Pitch<i class="z"></i>Orientation</span>
+                  <span class="tower-chart-legend axis-legend"><i class="x"></i>X Roll<i class="y"></i>Y Pitch<i class="reference"></i>+Z reference</span>
                 </header>
                 <div class="tower-vector-layout">
                   <dl class="tower-axis-values">
@@ -327,7 +328,7 @@
                       aria-describedby="towerVectorInteractionHint"
                       aria-label="Interactive three-axis visualization of the selected tower orientation"
                     ></canvas>
-                    <p class="sr-only" id="towerVectorInteractionHint">Drag horizontally with the left mouse button to rotate around Z. Use the mouse wheel to zoom in or out.</p>
+                    <p class="sr-only" id="towerVectorInteractionHint">Drag to rotate around Z. Use the mouse wheel to zoom. Small angles are enlarged in the drawing.</p>
                     <p class="tower-chart-fallback" id="towerVectorFallback" hidden></p>
                     <div class="tower-chart-loading" id="towerVectorLoading" aria-hidden="true" hidden><span></span><p>Updating orientation…</p></div>
                   </div>
@@ -335,7 +336,10 @@
                     <div><dt>Direction</dt><dd id="towerDirection">No direction</dd></div>
                     <div><dt>Tilt Angle</dt><dd id="towerAngle">—</dd></div>
                     <div><dt>Tilt Status</dt><dd class="tower-tilt-assessment offline" id="towerTiltAssessment">Unavailable</dd></div>
-                    <small><i></i>Solid vector: current averaged orientation<br /><b></b>Dashed line: initial reference<br/></small>
+                    <small class="tower-vector-legend">
+                      <span><i aria-hidden="true"></i>Solid vector shows <span id="towerOrientationSource">current orientation</span></span>
+                      <span id="towerBaselineLegend" hidden><b aria-hidden="true"></b>Dashed line shows the initial reference</span>
+                    </small>
                   </dl>
                 </div>
               </article>
@@ -570,7 +574,7 @@
 
               <section class="settings-section" aria-labelledby="settingsInitialReferenceTitle">
                 <div class="settings-section-heading">
-                  <h3 id="settingsInitialReferenceTitle">Confirmed Baseline (°)</h3>
+                  <h3 id="settingsInitialReferenceTitle">Initial Reference (°)</h3>
                   <p>Confirmed reference from Apps Script.</p>
                 </div>
                 <div class="settings-axis-grid">
@@ -718,6 +722,6 @@
     <span id="dashboardToastMessage"></span>
   </div>
 
-  <script type="module" src="./js/app.js?v=20261220.1"></script>
+  <script type="module" src="./js/app.js?v=20261220.2"></script>
 </body>
 </html>

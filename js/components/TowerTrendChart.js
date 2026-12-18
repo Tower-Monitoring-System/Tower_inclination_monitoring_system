@@ -5,8 +5,8 @@ function clamp(value, minimum, maximum) {
 }
 
 const AXES = Object.freeze([
-  Object.freeze({ key: "x", label: "X Roll", color: "#176ff2" }),
-  Object.freeze({ key: "y", label: "Y Pitch", color: "#14833b" })
+  Object.freeze({ key: "x", label: "X Tilt", color: "#176ff2" }),
+  Object.freeze({ key: "y", label: "Y Tilt", color: "#14833b" })
 ]);
 
 const TOOLTIP_TIME = new Intl.DateTimeFormat("en-US", {

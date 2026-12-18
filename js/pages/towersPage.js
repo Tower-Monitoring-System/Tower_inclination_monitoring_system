@@ -1,6 +1,6 @@
 import { createAlertConfiguration } from "../core/settingsDefaults.js?v=20261220.1";
-import { TowerTrendChart } from "../components/TowerTrendChart.js?v=20261220.1";
-import { TowerVectorChart } from "../components/TowerVectorChart.js?v=20261220.1";
+import { TowerTrendChart } from "../components/TowerTrendChart.js?v=20261220.2";
+import { TowerVectorChart } from "../components/TowerVectorChart.js?v=20261220.2";
 import { GravityTilt } from "../logic/gravityTilt.js?v=20261220.1";
 import { TOWERS_CONFIG } from "../core/config.js?v=20261220.1";
 import {
@@ -16,8 +16,7 @@ const STATUS_LABELS = Object.freeze({
   normal: "Stable",
   warning: "Warning",
   alert: "Critical",
-  unavailable: "Baseline unavailable",
-  offline: "Offline"
+  unavailable: "Baseline unavailable"
 });
 
 const READING_TIME = new Intl.DateTimeFormat("en-US", {
@@ -88,6 +87,7 @@ export class TowersPage {
       selectedId: byId("towerSelectedId"),
       selectedLocation: byId("towerSelectedLocation"),
       selectedStatus: byId("towerSelectedStatus"),
+      liveNote: byId("towerLiveNote"),
       batteryValue: byId("towerCurrentBattery"),
       xValue: byId("towerCurrentX"),
       yValue: byId("towerCurrentY"),
@@ -119,6 +119,8 @@ export class TowersPage {
       angle: byId("towerAngle"),
       assessment: byId("towerTiltAssessment"),
       lastReading: byId("towerLastReading"),
+      orientationSource: byId("towerOrientationSource"),
+      baselineLegend: byId("towerBaselineLegend"),
       liveStatus: byId("towerLiveStatus")
     };
   }
@@ -453,6 +455,7 @@ export class TowersPage {
     const viewModel = this.getViewModel();
     const filteredReadings = viewModel?.visibleReadings ?? [];
     this.renderMetrics(viewModel);
+    this.renderReadingStatus(viewModel);
     this.renderVectorValues(viewModel);
     this.onMonitoringChange?.();
     const loading = Boolean(
@@ -535,9 +538,6 @@ export class TowersPage {
     this.elements.selectedName.textContent = station?.name || "No tower selected";
     this.elements.selectedId.textContent = station?.id || "—";
     this.elements.selectedLocation.textContent = station?.location || "No location available";
-    const status = viewModel?.status || "offline";
-    this.elements.selectedStatus.className = `tower-status-badge ${status}`;
-    this.elements.selectedStatus.textContent = STATUS_LABELS[status] || "Unavailable";
     this.elements.batteryValue.textContent = Number.isFinite(latest?.battery) ? `${latest.battery.toFixed(2)} V` : "—";
     this.elements.xValue.textContent = latest ? `${latest.x.toFixed(2)}°` : "—";
     this.elements.yValue.textContent = latest ? `${latest.y.toFixed(2)}°` : "—";
@@ -546,6 +546,19 @@ export class TowersPage {
     this.setMetricSeverity(this.elements.xCard, viewModel?.assessment?.levels.x);
     this.setMetricSeverity(this.elements.yCard, viewModel?.assessment?.levels.y);
     this.setMetricSeverity(this.elements.resultantCard, viewModel?.assessment?.levels.relative);
+  }
+
+  renderReadingStatus(viewModel) {
+    const readingStatus = viewModel?.latest ? viewModel.readingStatus : null;
+    const statusClass = readingStatus ?? "unavailable";
+    const label = readingStatus === "unavailable" && viewModel.baselineVector
+      ? "Assessment unavailable"
+      : STATUS_LABELS[readingStatus] ?? "Unavailable";
+    this.elements.selectedStatus.className = `tower-status-badge ${statusClass}`;
+    this.elements.assessment.className = `tower-tilt-assessment ${statusClass}`;
+    this.elements.selectedStatus.textContent = label;
+    this.elements.assessment.textContent = label;
+    this.elements.liveNote.hidden = viewModel?.status !== "offline";
   }
 
   setMetricSeverity(card, level) {
@@ -561,14 +574,13 @@ export class TowersPage {
     this.elements.vectorResultant.textContent = formatAngle(viewModel?.relativeTiltDegrees);
     this.elements.direction.textContent = viewModel?.direction || "No direction";
     this.elements.angle.textContent = formatAngle(viewModel?.relativeTiltDegrees);
-    const status = latest ? viewModel.readingStatus : "offline";
-    this.elements.assessment.className = `tower-tilt-assessment ${status}`;
-    this.elements.assessment.textContent = latest
-      ? (STATUS_LABELS[status] || "Unavailable")
-      : "Unavailable";
-    this.elements.lastReading.textContent = latest?.timestamp
-      ? `Latest sample ${READING_TIME.format(new Date(latest.timestamp))}`
+    const usesAverage = latest?.historyPeriod && Number.isFinite(latest.z);
+    const windowLabel = usesAverage ? " · 3-sample window" : "";
+    this.elements.lastReading.textContent = latest
+      ? `Latest sample ${READING_TIME.format(latest.timestamp)}${windowLabel}`
       : "No valid reading in this period";
+    this.elements.orientationSource.textContent = usesAverage ? "current averaged orientation" : "current orientation";
+    this.elements.baselineLegend.hidden = !viewModel?.baselineVector;
   }
 
   announce(message) {

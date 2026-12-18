@@ -109,6 +109,11 @@ const initialRows = [
     releaseInitial();
     await page.waitForFunction(() => document.querySelector('#towerCurrentX')?.textContent === '2.84°');
     assert.equal(calls.length, 1, 'first load and navigation must share one source request');
+    assert.equal(await page.locator('#towerSelectedStatus').textContent(), 'Critical');
+    assert.equal(await page.locator('#towerTiltAssessment').textContent(), 'Critical');
+    assert.equal(await page.locator('#towerLiveNote').isVisible(), false);
+    assert.equal(await page.locator('.tower-summary-grid').evaluate(element =>
+      getComputedStyle(element).gridTemplateColumns.split(' ').length), 5);
     await page.locator('[data-nav-target="Alerts"]').first().click();
     assert.equal(await page.locator('#alertsTableBody > tr:not(.alerts-detail-row)').count(), 1);
     await page.locator('[data-nav-target="List"]').first().click();
@@ -140,14 +145,18 @@ const initialRows = [
     assert.equal(await page.locator('#towerCurrentZ').textContent(), '—');
     assert.equal(await page.locator('#towerResultant').textContent(), '—');
     await page.waitForFunction(() => window.orientationLabels.some(label => label.startsWith('From +Z ')));
-    assert.ok(!await page.evaluate(() => window.orientationLabels.includes('Confirmed baseline')));
+    assert.ok(!await page.evaluate(() => window.orientationLabels.includes('Initial reference')));
+    assert.equal(await page.locator('#towerBaselineLegend').isVisible(), false);
+    assert.equal(await page.locator('#towerSelectedStatus').textContent(), 'Baseline unavailable');
+    assert.equal(await page.locator('#towerTiltAssessment').textContent(), 'Baseline unavailable');
     assert.ok(!await page.locator('#towerVectorFallback').isVisible());
     if (screenshots) {
       await page.screenshot({ path: path.join(screenshots, 'tower-dashboard-no-baseline.png'), fullPage: true });
     }
     await page.locator('#towerSelect').selectOption('TWR-01');
     await page.waitForFunction(() => document.querySelector('#towerCurrentX')?.textContent === '3.12°');
-    await page.waitForFunction(() => window.orientationLabels.includes('Confirmed baseline'));
+    await page.waitForFunction(() => window.orientationLabels.includes('Initial reference'));
+    assert.equal(await page.locator('#towerBaselineLegend').isVisible(), true);
     if (screenshots) {
       await page.waitForFunction(() => !document.querySelector('#dashboardToast').classList.contains('is-visible'));
       await page.screenshot({ path: path.join(screenshots, 'tower-dashboard-desktop.png'), fullPage: true, animations: 'disabled' });
@@ -176,7 +185,8 @@ const initialRows = [
     }
     await page.clock.setFixedTime(new Date("2026-10-07T12:00:00+07:00"));
     await page.locator('#towerRefreshButton').click();
-    await page.waitForFunction(() => document.querySelector('#towerSelectedStatus')?.textContent === 'Offline');
+    await page.locator('#towerLiveNote').waitFor({ state: 'visible' });
+    assert.equal(await page.locator('#towerSelectedStatus').textContent(), 'Baseline unavailable');
     assert.equal(await page.locator('#towerCurrentX').textContent(), '3.12°');
     assert.equal(await page.locator('#towerResultant').textContent(), '—');
     assert.ok(!await page.locator('#towerVectorFallback').isVisible());
@@ -191,7 +201,12 @@ const initialRows = [
       assert.equal(await page.locator('#towerVectorZ').textContent(), z);
       assert.equal(await page.locator('#towerVectorResultant').textContent(), '0.01°');
       assert.equal(await page.locator('#towerDirection').textContent(), 'Toward +X / +Y');
-      assert.equal(await page.locator('#towerSelectedStatus').textContent(), 'Offline');
+      assert.equal(await page.locator('#towerSelectedStatus').textContent(), 'Stable');
+      assert.equal(await page.locator('#towerTiltAssessment').textContent(), 'Stable');
+      assert.equal(await page.locator('#towerLiveNote').textContent(), 'No recent data');
+      assert.equal(await page.locator('#towerLiveNote').isVisible(), true);
+      assert.match(await page.locator('#towerLastReading').textContent(), /3-sample window/);
+      await page.waitForFunction(() => window.orientationLabels.includes('Avg tilt 0.01°'));
       if (screenshots) {
         await page.setViewportSize({ width: 1440, height: 1080 });
         await page.evaluate(() => {
@@ -202,6 +217,17 @@ const initialRows = [
         await page.screenshot({ path: path.join(screenshots, day + '-paper-dashboard.png'), fullPage: true, animations: 'disabled' });
       }
     }
+    monitoring.baseline.effectiveFrom = Date.parse('2026-10-07T00:00:00+07:00');
+    await page.locator('#towerDayPicker').fill('2026-10-07');
+    await page.locator('#towerRefreshButton').click();
+    await page.waitForFunction(() => document.querySelector('#towerSelectedStatus')?.textContent === 'Critical');
+    assert.equal(await page.locator('#towerTiltAssessment').textContent(), 'Critical');
+    assert.equal(await page.locator('#towerLiveNote').isVisible(), true);
+
+    await page.locator('#towerDayPicker').fill('2026-09-12');
+    assert.equal(await page.locator('#towerSelectedStatus').textContent(), 'Unavailable');
+    assert.equal(await page.locator('#towerTiltAssessment').textContent(), 'Unavailable');
+    assert.equal(await page.locator('#towerBaselineLegend').isVisible(), false);
     assert.deepEqual(errors, []);
     console.log('BROWSER_SMOKE_OK: shared polling, Excel, tower management, 3D with and without baseline, history, Figure 11 workbook rows, desktop/mobile; source requests=' + calls.length);
   } catch (error) {

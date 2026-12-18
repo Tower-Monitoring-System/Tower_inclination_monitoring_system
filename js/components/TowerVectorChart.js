@@ -22,7 +22,8 @@ const VIEW = Object.freeze({
 
 function viewModelSignature(viewModel) {
   return JSON.stringify([viewModel?.station?.id, viewModel?.latest?.timestamp, viewModel?.currentVector,
-    viewModel?.baselineVector, viewModel?.relativeTiltDegrees, viewModel?.readingStatus]);
+    viewModel?.baselineVector, viewModel?.relativeTiltDegrees, viewModel?.directionRadians,
+    viewModel?.latest?.historyPeriod?.aggregation, viewModel?.readingStatus]);
 }
 
 function clamp(value, minimum, maximum) {
@@ -282,10 +283,11 @@ export class TowerVectorChart {
   }
 
   drawScene(context, width, height) {
-    const { currentVector, baselineVector, absoluteTiltDegrees, readingStatus } = this.viewModel;
-    const origin = { x: width * 0.5, y: height * (currentVector.z < 0 || baselineVector?.z < 0 ? 0.5 : 0.76) };
+    const { currentVector, baselineVector, absoluteTiltDegrees, relativeTiltDegrees, directionRadians, readingStatus } = this.viewModel;
+    const inverted = currentVector.z < 0 || baselineVector?.z < 0;
+    const origin = { x: width * 0.5, y: height * (inverted ? 0.5 : 0.76) };
     const baseGroundScale = Math.max(74, Math.min(width * 0.33, height * 0.34, 176));
-    const baseVerticalScale = Math.max(142, Math.min(width * 0.48, height * 0.58, 248));
+    const baseVerticalScale = Math.min(height * (inverted ? 0.43 : 0.58), 248);
     const groundScale = baseGroundScale * this.zoomLevel;
     const verticalScale = baseVerticalScale * this.zoomLevel;
     const project = this.createProjector(origin, groundScale, verticalScale);
@@ -299,14 +301,15 @@ export class TowerVectorChart {
     this.drawAxis(context, origin, project({ z: -0.18 }), COLORS.ideal, "−Z");
 
     this.drawAxis(context, origin, project({ z: 1 }), COLORS.ideal, "+Z");
-    if (baselineVector) this.drawBaseline(context, origin, project(visualVector(baselineVector)));
+    if (baselineVector) this.drawBaseline(context, origin, project(visualVector(baselineVector)), width);
 
     const actual = visualVector(currentVector);
     const actualEnd = project(actual);
     const groundEnd = project({ x: actual.x, y: actual.y });
     const vectorColor = statusColor(readingStatus);
-    if (absoluteTiltDegrees >= .05 && absoluteTiltDegrees <= 179.95) {
-      this.drawDirectionGuide(context, origin, project, Math.atan2(actual.y, actual.x), vectorColor);
+    const displayedTilt = relativeTiltDegrees ?? absoluteTiltDegrees;
+    if (Number.isFinite(directionRadians) && displayedTilt >= 0.05 && displayedTilt <= 179.95) {
+      this.drawDirectionGuide(context, origin, project, directionRadians, vectorColor);
       this.drawProjection(context, origin, groundEnd, actualEnd, vectorColor);
     }
     this.drawTowerVector(context, origin, actualEnd, vectorColor);
@@ -392,7 +395,7 @@ export class TowerVectorChart {
     context.restore();
   }
 
-  drawBaseline(context, origin, idealEnd) {
+  drawBaseline(context, origin, idealEnd, width) {
     context.save();
     context.strokeStyle = COLORS.ideal;
     context.fillStyle = COLORS.ideal;
@@ -408,7 +411,9 @@ export class TowerVectorChart {
     context.fill();
     context.font = '700 10px Inter, "Segoe UI", sans-serif';
     context.textAlign = "left";
-    context.fillText("Confirmed baseline", idealEnd.x + 8, idealEnd.y + 4);
+    const label = "Initial reference";
+    const labelX = clamp(idealEnd.x + 8, 4, Math.max(4, width - context.measureText(label).width - 4));
+    context.fillText(label, labelX, idealEnd.y + 15);
     context.restore();
   }
 
@@ -522,9 +527,10 @@ export class TowerVectorChart {
   }
 
   drawTiltTag(context, width, height, actualEnd, color) {
-    const { relativeTiltDegrees, absoluteTiltDegrees } = this.viewModel;
+    const { relativeTiltDegrees, absoluteTiltDegrees, latest } = this.viewModel;
+    const tiltLabel = latest?.historyPeriod && Number.isFinite(latest.z) ? "Avg tilt" : "Physical tilt";
     const text = Number.isFinite(relativeTiltDegrees)
-      ? `Physical tilt ${relativeTiltDegrees.toFixed(2)}°`
+      ? `${tiltLabel} ${relativeTiltDegrees.toFixed(2)}°`
       : `From +Z ${absoluteTiltDegrees.toFixed(2)}°`;
     context.save();
     context.font = '800 10px Inter, "Segoe UI", sans-serif';

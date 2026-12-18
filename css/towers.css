@@ -7,7 +7,8 @@
 .tower-chart-fallback[hidden],
 .tower-range-picker > input[hidden],
 .tower-custom-pickers[hidden],
-#towerMonitoringContent[hidden] {
+#towerMonitoringContent[hidden],
+#towerBaselineLegend[hidden] {
   display: none;
 }
 
@@ -277,9 +278,15 @@
   background: var(--danger-soft);
 }
 
-.tower-status-badge.offline {
+.tower-status-badge.offline,
+.tower-status-badge.unavailable {
   color: #6f7d8e;
   background: #edf1f5;
+}
+
+#towerLiveNote {
+  color: var(--muted);
+  font-size: 0.56rem;
 }
 
 .tower-summary-card.axis-x > strong { color: #1266dc; }
@@ -637,7 +644,7 @@
 
 .tower-chart-legend i.x { background: #176ff2; }
 .tower-chart-legend i.y { background: #14833b; }
-.tower-chart-legend i.z { background: #7b24d6; }
+.tower-chart-legend i.reference { background: #8c9aaa; }
 
 .tower-canvas-wrap {
   position: relative;
@@ -726,7 +733,7 @@
 
 .tower-vector-layout {
   display: grid;
-  grid-template-columns: 88px minmax(260px, 1fr) 105px;
+  grid-template-columns: 88px minmax(0, 1fr) 105px;
   align-items: stretch;
   gap: 9px;
   height: 464px;
@@ -884,14 +891,14 @@
   background: transparent;
 }
 
-.tower-orientation-summary small span {
+.tower-vector-legend > span {
   display: block;
-  margin-top: 5px;
-  color: #7a8798;
-  line-height: 1.45;
+}
+.tower-vector-legend > span + span {
+  margin-top: 3px;
 }
 
-@media (max-width: 1500px) {
+@media (max-width: 1380px) {
   .tower-summary-grid {
     grid-template-columns: repeat(3, minmax(0, 1fr));
   }
