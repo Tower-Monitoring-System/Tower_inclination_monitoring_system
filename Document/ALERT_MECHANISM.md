@@ -3,14 +3,14 @@
 ## 1. Tổng quan hệ thống cảnh báo
 
 Hệ thống cảnh báo được thiết kế để theo dõi liên tục 2 chỉ số vận hành quan trọng của tháp / kết cấu:
-1. **Độ nghiêng so với baseline**: Đánh giá góc nghiêng tổng hợp và các thành phần từ Roll và Legacy Pitch.
+1. **Độ nghiêng so với baseline**: Đánh giá góc nghiêng tổng hợp và các thành phần từ Roll và Pitch.
 2. **Điện áp nguồn Pin (Battery Voltage)**: Cảnh báo khi nguồn cấp sụt giảm, đảm bảo thiết bị đo không bị mất nguồn đột ngột.
 
 ### Luồng xử lý dữ liệu tổng thể:
 
 ```mermaid
 flowchart LR
-    A["Mẫu đo đã lọc tại Node<br>(Google Sheets / LoRa)"] --> B["Khôi phục vector trọng lực<br>từ Roll và Legacy Pitch"]
+    A["Mẫu đo đã lọc tại Node<br>(Google Sheets / LoRa)"] --> B["Khôi phục vector trọng lực<br>từ Roll và Pitch"]
     B --> C["Đánh giá thành phần và góc nghiêng<br>so với baseline đã xác nhận"]
     C --> D["Máy trạng thái sự kiện<br>(Alert Lifecycle Engine)"]
     D --> E["Giao diện Alerts<br>(UI Active / Stale / Resolved)"]
@@ -23,7 +23,7 @@ flowchart LR
 
 ### 2.1. Góc nghiêng (Inclination)
 
-Website và Apps Script đánh giá từng mẫu đã được Node lọc. Độ nghiêng tuyệt đối được đo từ trục Z+ của Node. Độ nghiêng tương đối là góc giữa hai vector trọng lực tại baseline và tại mẫu đang xét. Z là Yaw tương đối. Giá trị Z vẫn có trong dữ liệu đo và email.
+Website và Apps Script đánh giá từng mẫu đã được Node lọc. Độ nghiêng tuyệt đối được đo từ trục Z+ của Node. Độ nghiêng tương đối là góc giữa hai vector trọng lực tại baseline và tại mẫu đang xét. Z của firmware hiện tại là Structural Tilt. Email hiển thị Z khi mẫu hợp lệ và có thể xác định quy ước; bản ghi gốc vẫn được giữ nguyên.
 
 | Mức độ | Độ nghiêng tương đối mặc định |
 | :--- | :--- |
@@ -152,5 +152,5 @@ Ngoài việc hiển thị trên giao diện người dùng, hệ thống còn t
 2. **Nội dung email tự động điền:**
    * Tên tháp (`tower_id`), thời điểm ghi nhận (`detected_at`).
    * Mức độ nghiêm trọng (`severity`), tổng số lượng lỗi (`alert_count`).
-   * Roll, Legacy Pitch, Yaw tương đối, góc nghiêng tuyệt đối, góc nghiêng tương đối và điện áp pin. Template tùy chỉnh có thể dùng `current_x`, `current_y`, `current_z`, `absolute_tilt` và `relative_tilt`.
+   * Roll, Pitch, Structural Tilt, góc nghiêng tuyệt đối, góc nghiêng tương đối và điện áp pin. Template tùy chỉnh có thể dùng `current_x`, `current_y`, `current_z`, `absolute_tilt` và `relative_tilt`.
 3. **An toàn hệ thống:** Việc gửi email được chạy độc lập sau khi nhả khóa ghi dữ liệu của Google Sheets, đảm bảo không làm gián đoạn hay nghẽn đường truyền dữ liệu LoRa từ trạm phần cứng.

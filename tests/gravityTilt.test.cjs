@@ -129,6 +129,13 @@ test('website picks the last valid timestamp match and filters stale or far futu
   assert.equal(alerts[0].status, 'resolved');
   assert.equal(alerts[0].updatedAt, now);
   const stale = createTowerViewModel(station, merged.slice(0, -1), { configuration, now: now + 91 * 60_000 });
-  assert.equal(stale.latest, null);
+  assert.equal(stale.latest.x, 0);
+  assert.equal(stale.relativeTiltDegrees, null);
+  assert.equal(stale.baselineVector, null);
+  assert.deepEqual(stale.currentVector, { x: 0, y: 0, z: 1 });
   assert.equal(stale.status, 'offline');
+  const verified = { ...configuration, baseline: { ...zero, effectiveFrom: now } };
+  const historical = createTowerViewModel(station, merged.slice(0, -1), { configuration: verified, now: now + 91 * 60_000 });
+  assert.equal(historical.relativeTiltDegrees, 0);
+  assert.deepEqual(historical.baselineVector, historical.currentVector);
 });

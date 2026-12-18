@@ -2,9 +2,9 @@ import {
   ALERT_SEVERITY,
   ALERT_STATUS,
   ALERT_TYPE
-} from "../core/constants.js?v=20261218.1";
-import { createAlertConfiguration } from "../core/settingsDefaults.js?v=20261218.1";
-import { GravityTilt } from "./gravityTilt.js?v=20261218.1";
+} from "../core/constants.js?v=20261219.1";
+import { createAlertConfiguration } from "../core/settingsDefaults.js?v=20261219.1";
+import { GravityTilt } from "./gravityTilt.js?v=20261219.1";
 
 const VALID_TYPES = new Set(["all", ...Object.values(ALERT_TYPE)]);
 const VALID_SEVERITIES = new Set(["all", ...Object.values(ALERT_SEVERITY)]);
@@ -117,14 +117,14 @@ export function createAlertsFromReadings(readings, options = {}) {
   const openAlerts = new Map();
   const alerts = [];
 
-  const frame = GravityTilt.referenceFrame(configuration.baseline);
   const now = options.now ?? Date.now();
   uniqueChronologicalReadings(readings, now).forEach((reading) => {
     const towerId = typeof reading.towerId === "string" && reading.towerId.trim()
       ? reading.towerId.trim()
       : defaultTowerId;
-    const inclination = frame
-      ? GravityTilt.assess(GravityTilt.measure(reading, frame), configuration.inclination)
+    const baseline = GravityTilt.baselineAt(configuration.baseline, reading.timestamp, now);
+    const inclination = baseline && configuration.inclination
+      ? GravityTilt.assess(GravityTilt.measure(reading, GravityTilt.referenceFrame(baseline)), configuration.inclination)
       : null;
     const measurements = [];
     if (Number.isFinite(reading.battery)) {

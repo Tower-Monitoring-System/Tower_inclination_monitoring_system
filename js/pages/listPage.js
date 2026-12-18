@@ -1,17 +1,18 @@
-import { SENSOR_DATA_CONFIG } from "../core/config.js?v=20261218.1";
-import { createAlertConfiguration } from "../core/settingsDefaults.js?v=20261218.1";
+import { SENSOR_DATA_CONFIG } from "../core/config.js?v=20261219.1";
+import { createAlertConfiguration } from "../core/settingsDefaults.js?v=20261219.1";
 import {
   filterSensorReadings,
   getLatestReadingDate,
   paginateSensorReadings,
   sortSensorReadings
-} from "../logic/sensorDataProcessor.js?v=20261218.1";
+} from "../logic/sensorDataProcessor.js?v=20261219.1";
 import {
   NO_TOWERS_MESSAGE,
   renderTowerSelect,
   resolveSelectedTowerId
 } from "../logic/towerSelection.js";
-import { downloadSensorDataWorkbook } from "../utils/xlsxExporter.js";
+import { localIsoDate, shiftLocalDate } from "../logic/towerMonitoringProcessor.js?v=20261219.1";
+import { downloadSensorDataWorkbook } from "../utils/xlsxExporter.js?v=20261219.1";
 
 const PERIOD_COPY = Object.freeze({
   day: Object.freeze({
@@ -28,27 +29,13 @@ const PERIOD_COPY = Object.freeze({
   })
 });
 
-function localIsoDate(date = new Date()) {
-  const year = date.getFullYear();
-  const month = String(date.getMonth() + 1).padStart(2, "0");
-  const day = String(date.getDate()).padStart(2, "0");
-  return `${year}-${month}-${day}`;
-}
-
-function shiftIsoDate(value, dayOffset) {
-  const [year, month, day] = String(value).split("-").map(Number);
-  const date = new Date(Date.UTC(year, month - 1, day));
-  date.setUTCDate(date.getUTCDate() + dayOffset);
-  return date.toISOString().slice(0, 10);
-}
-
 function formatDisplayDate(value) {
   const [year, month, day] = value.split("-").map(Number);
   return `${month}/${day}/${year}`;
 }
 
 function formatNumber(value) {
-  return Number(value).toFixed(2);
+  return Number.isFinite(value) ? value.toFixed(2) : "—";
 }
 
 function paginationItems(pageCount, currentPage) {
@@ -89,7 +76,7 @@ export class ListPage {
     this.sortDirection = "descending";
     this.currentPage = 1;
     this.selectedDate = localIsoDate();
-    this.customStart = shiftIsoDate(this.selectedDate, -2);
+    this.customStart = shiftLocalDate(this.selectedDate, -2);
     this.customEnd = this.selectedDate;
     this.loading = false;
     this.error = null;
@@ -270,7 +257,7 @@ export class ListPage {
     if (!this.filterTouched && latestDate) {
       this.selectedDate = latestDate;
       this.customEnd = latestDate;
-      this.customStart = shiftIsoDate(latestDate, -2);
+      this.customStart = shiftLocalDate(latestDate, -2);
     }
     this.syncPickerValues();
   }

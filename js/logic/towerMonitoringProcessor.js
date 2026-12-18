@@ -1,8 +1,11 @@
-import { STATION_STATUS } from "../core/constants.js?v=20261218.1";
-import { createAlertConfiguration } from "../core/settingsDefaults.js?v=20261218.1";
-import { GravityTilt } from "./gravityTilt.js?v=20261218.1";
+import { STATION_STATUS } from "../core/constants.js?v=20261219.1";
+import { createAlertConfiguration } from "../core/settingsDefaults.js?v=20261219.1";
+import { GravityTilt } from "./gravityTilt.js?v=20261219.1";
 
 const DIRECTION_LABELS = ["+X", "+X / +Y", "+Y", "−X / +Y", "−X", "−X / −Y", "−Y", "+X / −Y"];
+const VIETNAM_TIME = new Intl.DateTimeFormat("en-CA", {
+  timeZone: "Asia/Ho_Chi_Minh", year: "numeric", month: "2-digit", day: "2-digit"
+});
 const VALID_PERIODS = new Set(["day", "month", "custom"]);
 
 function finiteAxis(value, fieldName) {
@@ -53,21 +56,14 @@ function optionalIsoDate(value) {
 }
 
 export function localIsoDate(timestamp = Date.now()) {
-  const date = new Date(timestamp);
-  const year = date.getFullYear();
-  const month = String(date.getMonth() + 1).padStart(2, "0");
-  const day = String(date.getDate()).padStart(2, "0");
-  return `${year}-${month}-${day}`;
+  const parts = Object.fromEntries(VIETNAM_TIME.formatToParts(timestamp).map(({ type, value }) => [type, value]));
+  return `${parts.year}-${parts.month}-${parts.day}`;
 }
 
 export function shiftLocalDate(isoDate, dayOffset) {
-  const [year, month, day] = String(isoDate).split("-").map(Number);
-  const date = new Date(year, month - 1, day);
-  if (!Number.isFinite(date.getTime())) {
-    return localIsoDate();
-  }
-  date.setDate(date.getDate() + dayOffset);
-  return localIsoDate(date.getTime());
+  const timestamp = Date.parse(`${isoDate}T00:00:00Z`);
+  if (!Number.isFinite(timestamp)) return localIsoDate();
+  return new Date(timestamp + dayOffset * 86400000).toISOString().slice(0, 10);
 }
 
 export function normalizeTowerReading(packet) {
@@ -82,7 +78,7 @@ export function normalizeTowerReading(packet) {
     stationId: packet.stationId.trim(),
     x: finiteAxis(packet.tiltX ?? packet.x, "X tilt"),
     y: finiteAxis(packet.tiltY ?? packet.y, "Y tilt"),
-    z: finiteAxis(packet.tiltZ ?? packet.z, "Z yaw"),
+    z: packet.tiltZ == null && packet.z == null ? null : finiteAxis(packet.tiltZ ?? packet.z, "Z"),
     battery: optionalBattery(packet.battery ?? packet.voltage),
     date: optionalIsoDate(packet.date),
     timestamp: validTimestamp(packet.timestamp)
@@ -125,13 +121,17 @@ export function filterTowerReadings(readings, filter = {}) {
   });
 }
 
-export function latestFreshTowerReading(readings, now = Date.now()) {
+function latestTowerReading(readings, now, eligible) {
   let latest = null;
   for (const reading of readings) {
-    if (GravityTilt.hasAngles(reading) && GravityTilt.isFresh(reading.timestamp, now) &&
+    if (GravityTilt.hasAngles(reading) && eligible(reading.timestamp, now) &&
         (!latest || reading.timestamp >= latest.timestamp)) latest = reading;
   }
   return latest;
+}
+
+export function latestFreshTowerReading(readings, now = Date.now()) {
+  return latestTowerReading(readings, now, GravityTilt.isFresh);
 }
 
 function formatTiltDirection(orientation) {
@@ -154,17 +154,34 @@ export function createTowerViewModel(station, readings, options = {}) {
   const configuration = options.configuration || createAlertConfiguration(options.settings);
   const safeReadings = Array.isArray(readings) ? readings : [];
   const visibleReadings = options.filter ? filterTowerReadings(safeReadings, options.filter) : safeReadings;
-  const latest = latestFreshTowerReading(visibleReadings, options.now);
-  const orientation = GravityTilt.measure(latest, GravityTilt.referenceFrame(configuration.baseline));
-  const assessment = GravityTilt.assess(orientation, configuration.inclination);
+  const now = options.now ?? Date.now();
+  const latest = latestTowerReading(visibleReadings, now, GravityTilt.isPlausibleTimestamp);
+  const live = latestFreshTowerReading(safeReadings, now);
+  const frame = GravityTilt.referenceFrame(GravityTilt.baselineAt(configuration.baseline, latest?.timestamp, now));
+  const orientation = GravityTilt.measure(latest, frame);
+  const liveFrame = GravityTilt.referenceFrame(GravityTilt.baselineAt(configuration.baseline, live?.timestamp, now));
+  const assessment = configuration.inclination
+    ? GravityTilt.assess(orientation, configuration.inclination)
+    : null;
+  const liveAssessment = configuration.inclination
+    ? GravityTilt.assess(GravityTilt.measure(live, liveFrame), configuration.inclination)
+    : null;
+  const currentVector = GravityTilt.gravity(latest);
+  const directionRadians = frame ? orientation?.directionRadians
+    : currentVector && Math.hypot(currentVector.x, currentVector.y) > 1e-12
+      ? Math.atan2(currentVector.y, currentVector.x) : null;
   return Object.freeze({
     station,
     latest,
+    currentVector,
+    baselineVector: frame?.vertical ?? null,
+    structuralTiltDegrees: GravityTilt.structuralTiltAt(latest, configuration.spatialTiltFrom, now),
     absoluteTiltDegrees: orientation?.absoluteTiltDegrees ?? null,
     relativeTiltDegrees: orientation?.relativeTiltDegrees ?? null,
-    directionRadians: orientation?.directionRadians ?? null,
+    directionRadians: directionRadians ?? null,
     assessment,
-    direction: formatTiltDirection(orientation),
-    status: getTowerSeverity(assessment, Boolean(station.online && latest))
+    direction: formatTiltDirection({ directionRadians }),
+    readingStatus: assessment ? getTowerSeverity(assessment, true) : STATION_STATUS.UNAVAILABLE,
+    status: getTowerSeverity(liveAssessment, Boolean(station.online && live))
   });
 }

@@ -1,4 +1,4 @@
-import { GravityTilt } from "./gravityTilt.js?v=20261218.1";
+import { GravityTilt } from "./gravityTilt.js?v=20261219.1";
 
 const ISO_DATE_PATTERN = /^(\d{4})-(\d{2})-(\d{2})$/;
 const LOCAL_DATE_PATTERN = /^(\d{2})\/(\d{2})\/(\d{4})$/;
@@ -90,7 +90,9 @@ export function normalizeSensorListRow(rawRow, index = 0) {
   const time = normalizeTime(readField(rawRow, "Time"));
   const x = normalizeNumber(readField(rawRow, "X"), "X", -180, 180);
   const y = normalizeNumber(readField(rawRow, "Y"), "Y", -180, 180);
-  const z = normalizeNumber(readField(rawRow, "Z"), "Z", -180, 180);
+  const rawZ = readField(rawRow, "Z");
+  const z = rawZ == null || (typeof rawZ === "string" && !rawZ.trim())
+    ? null : normalizeNumber(rawZ, "Z", -180, 180);
   const battery = normalizeNumber(readField(rawRow, "Battery"), "Battery", 0, 24);
 
   return Object.freeze({

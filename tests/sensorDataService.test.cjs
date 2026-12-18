@@ -21,7 +21,7 @@ const serviceModule = import(pathToFileURL(path.resolve('js/services/sensorDataS
 const flush = () => new Promise(resolve => setImmediate(resolve));
 const row = (time = '10:08:30', x = 2.84) => ({ Date: '2026-10-07', Time: time, X: x, Y: 3.82, Z: .86, Battery: 13.41 });
 const monitoringDefaults = { x: 0.5, y: 0.5, criticalMultiplier: 1.5, relativeWarning: 0.5, relativeCritical: 0.75 };
-const monitoring = { baseline: { x: 0, y: 0 }, inclination: monitoringDefaults };
+const monitoring = { baseline: { x: 0, y: 0, effectiveFrom: Date.parse('2026-10-07T00:00:00+07:00') }, inclination: monitoringDefaults };
 const response = (data = [row()], status = 200, sourceMonitoring = monitoring) => ({ ok: status === 200, status,
   async json() { return status === 200 ? { ok: true, data, meta: { towerId: 'TWR-01', monitoring: sourceMonitoring } }
     : { ok: false, error: 'Sensor data source is unavailable.' }; } });
@@ -283,7 +283,8 @@ test('stale readings stay in history and active alerts expire without a syntheti
   assert.equal(p.alertsPage.alerts[0].status, 'active');
   t.mock.timers.tick(91 * 60_000);
   await h.runTimer(15000);
-  assert.equal(p.towersPage.getViewModel().latest, null);
+  assert.equal(p.towersPage.getViewModel().latest.x, 2.84);
+  assert.equal(p.towersPage.getViewModel().status, 'offline');
   assert.equal(p.towersPage.currentReadings().length, 1);
   assert.equal(p.alertsPage.alerts[0].status, 'stale');
   assert.equal(p.alertsPage.alerts[0].resolvedAt, null);

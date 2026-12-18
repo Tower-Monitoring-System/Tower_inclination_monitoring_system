@@ -1,4 +1,3 @@
-import { GravityTilt } from "../logic/gravityTilt.js?v=20261218.1";
 
 export const SETTINGS_LIMITS = Object.freeze({
   battery: Object.freeze({ minimum: 10, nominal: 12.8, maximum: 14.6, step: 0.1 })
@@ -56,7 +55,8 @@ export function createAlertConfiguration(settings = DEFAULT_SYSTEM_SETTINGS, mon
   const normalized = mergeSystemSettings(settings);
   return Object.freeze({
     baseline: monitoring?.baseline ?? null,
-    inclination: monitoring?.inclination ?? GravityTilt.defaults,
+    inclination: monitoring?.inclination ?? null,
+    spatialTiltFrom: monitoring?.spatialTiltFrom ?? null,
     battery: Object.freeze({
       warning: normalized.battery.minimumVoltage,
       critical: SETTINGS_LIMITS.battery.minimum

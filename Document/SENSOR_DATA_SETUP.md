@@ -42,7 +42,7 @@ Authenticated Web Browser --(HTTPS POST)--> Supabase sensor-data Edge Function
    ```
    - **Date:** Date format (`YYYY-MM-DD` or `DD/MM/YYYY`).
    - **Time:** Time format (`HH:mm:ss` or `HH:mm`).
-   - **X, Y, Z:** Roll, Legacy Pitch and relative Yaw in degrees from `-180` to `180`.
+   - **X, Y, Z:** Roll and Pitch in degrees from `-180` to `180`, and Structural Tilt in degrees from `0` to `180` on current firmware. Historical Z stays as recorded.
    - **Battery:** Numeric voltage from `0` to `24` V.
 
 *(Tip: You can let `setupTelemetryService()` create the tab, headers, and deduplication sheet automatically in Step 3).*
@@ -75,15 +75,18 @@ Authenticated Web Browser --(HTTPS POST)--> Supabase sensor-data Edge Function
 | `ALERT_EMAIL_TO` | **Yes** | Recipient email address for alert notifications. | `operator@ctu.edu.vn` |
 | `ALERT_BASELINE_CONFIRMED` | For inclination alerts | Set to `true` after confirming both angles with the tower stable. | `true` |
 | `ALERT_INITIAL_X` | With confirmed baseline | Node Roll in degrees at baseline. | `0.04` |
-| `ALERT_INITIAL_Y` | With confirmed baseline | Node Legacy Pitch in degrees at baseline. | `3.28` |
+| `ALERT_INITIAL_Y` | With confirmed baseline | Node Pitch in degrees at baseline. | `3.28` |
+| `ALERT_INITIAL_Z` | No | Verified Node Structural Tilt at baseline, for display. | `3.28` |
+| `ALERT_BASELINE_EFFECTIVE_FROM` | For historical Physical Tilt | Verified start of the current baseline in Vietnam time. | `2026-10-07T08:30:00+07:00` |
+| `SENSOR_SPATIAL_TILT_FROM` | For historical Structural Tilt | Verified time when the current Z convention started. | `2026-10-07T07:00:00+07:00` |
 | `ALERT_TILT_X` | No | Roll component warning threshold (default `0.5°`). | `0.5` |
-| `ALERT_TILT_Y` | No | Legacy Pitch component warning threshold (default `0.5°`). | `0.5` |
+| `ALERT_TILT_Y` | No | Pitch component warning threshold (default `0.5°`). | `0.5` |
 | `ALERT_RELATIVE_TILT_WARNING` | No | Relative tilt warning threshold (default `0.5°`). | `0.5` |
 | `ALERT_RELATIVE_TILT_CRITICAL` | No | Relative tilt critical threshold (default `0.75°`). | `0.75` |
 | `ALERT_BATTERY_WARNING` | No | Low battery warning threshold in Volts (default: `12.8`). | `12.8` |
 | `ALERT_BATTERY_CRITICAL` | No | Critical battery threshold in Volts (default: `10.0`). | `10.0` |
 
-Confirm the baseline using a valid sample while the tower is stable. Enter X and Y first, then set `ALERT_BASELINE_CONFIRMED=true`. Review any pre-existing X/Y properties before confirming them. The earlier setup populated zeros by default. The legacy Z baseline and Z threshold properties have no role in inclination. See the [algorithm and baseline procedure](INCLINATION_ALGORITHM.md).
+Confirm the baseline using a valid sample while the tower is stable. Enter X and Y first, then set `ALERT_BASELINE_CONFIRMED=true`. Review any pre-existing X/Y properties before confirming them. The earlier setup populated zeros by default. Use the actual baseline from the mounted Node and retain the configured alert thresholds. Leave metadata dates or Z empty when their provenance is unknown. Set both the script and spreadsheet time zone to `Asia/Ho_Chi_Minh`. See the [algorithm and baseline procedure](INCLINATION_ALGORITHM.md).
 
 4. **Initialize Sheets & Dedup Table:**
    - In the Apps Script code editor, select the function `setupTelemetryService` from the function dropdown and click **Run**.
@@ -98,6 +101,7 @@ Confirm the baseline using a valid sample while the tower is stable. Enter X and
    - **Execute as:** `Me` (your Google account).
    - **Who has access:** `Anyone` (Supabase Edge Function and ESP32 Master authenticate using the shared secret).
    - Click **Deploy** and copy the **Web app URL** ending in `/exec`.
+   - For an existing deployment, use **Deploy > Manage deployments > Edit > New version** to keep the `/exec` URL used by Master and Supabase. Then deploy `sensor-data` in the existing Supabase project before publishing the Website changes.
 7. **Verify Deployment (Health Check):**
    - Paste the `/exec` URL into your browser address bar.
    - It will return a health check JSON object:

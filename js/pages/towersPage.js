@@ -1,7 +1,8 @@
-import { createAlertConfiguration } from "../core/settingsDefaults.js?v=20261218.1";
-import { TowerTrendChart } from "../components/TowerTrendChart.js?v=20261218.1";
-import { TowerVectorChart } from "../components/TowerVectorChart.js?v=20261218.1";
-import { TOWERS_CONFIG } from "../core/config.js?v=20261218.1";
+import { createAlertConfiguration } from "../core/settingsDefaults.js?v=20261219.1";
+import { TowerTrendChart } from "../components/TowerTrendChart.js?v=20261219.1";
+import { TowerVectorChart } from "../components/TowerVectorChart.js?v=20261219.1";
+import { GravityTilt } from "../logic/gravityTilt.js?v=20261219.1";
+import { TOWERS_CONFIG } from "../core/config.js?v=20261219.1";
 import {
   createTowerViewModel,
   filterTowerReadings,
@@ -10,7 +11,7 @@ import {
   mergeTowerReadings,
   normalizeTowerReading,
   shiftLocalDate
-} from "../logic/towerMonitoringProcessor.js?v=20261218.1";
+} from "../logic/towerMonitoringProcessor.js?v=20261219.1";
 
 const STATUS_LABELS = Object.freeze({
   normal: "Stable",
@@ -402,7 +403,10 @@ export class TowersPage {
   }
 
   getSelectedTowerLatestReading() {
-    return latestFreshTowerReading(this.currentReadings());
+    const reading = latestFreshTowerReading(this.currentReadings());
+    if (!reading) return null;
+    const monitoring = this.getSelectedMonitoringConfiguration();
+    return { ...reading, z: GravityTilt.structuralTiltAt(reading, monitoring?.spatialTiltFrom) };
   }
 
   open() {
@@ -542,7 +546,7 @@ export class TowersPage {
     this.elements.batteryValue.textContent = Number.isFinite(latest?.battery) ? `${latest.battery.toFixed(2)} V` : "—";
     this.elements.xValue.textContent = latest ? `${latest.x.toFixed(2)}°` : "—";
     this.elements.yValue.textContent = latest ? `${latest.y.toFixed(2)}°` : "—";
-    this.elements.zValue.textContent = latest ? `${latest.z.toFixed(2)}°` : "—";
+    this.elements.zValue.textContent = formatAngle(viewModel?.structuralTiltDegrees);
     this.elements.resultantValue.textContent = formatAngle(viewModel?.relativeTiltDegrees);
     this.setMetricSeverity(this.elements.xCard, viewModel?.assessment?.levels.x);
     this.setMetricSeverity(this.elements.yCard, viewModel?.assessment?.levels.y);
@@ -558,18 +562,18 @@ export class TowersPage {
     const latest = viewModel?.latest;
     this.elements.vectorX.textContent = latest ? `${latest.x.toFixed(2)}°` : "—";
     this.elements.vectorY.textContent = latest ? `${latest.y.toFixed(2)}°` : "—";
-    this.elements.vectorZ.textContent = latest ? `${latest.z.toFixed(2)}°` : "—";
-    this.elements.vectorResultant.textContent = formatAngle(viewModel?.absoluteTiltDegrees);
+    this.elements.vectorZ.textContent = formatAngle(viewModel?.structuralTiltDegrees);
+    this.elements.vectorResultant.textContent = formatAngle(viewModel?.relativeTiltDegrees);
     this.elements.direction.textContent = viewModel?.direction || "No direction";
     this.elements.angle.textContent = formatAngle(viewModel?.relativeTiltDegrees);
-    const status = latest ? (viewModel?.status || "offline") : "offline";
+    const status = latest ? viewModel.readingStatus : "offline";
     this.elements.assessment.className = `tower-tilt-assessment ${status}`;
     this.elements.assessment.textContent = latest
       ? (STATUS_LABELS[status] || "Unavailable")
       : "Unavailable";
     this.elements.lastReading.textContent = latest?.timestamp
       ? `Latest sample ${READING_TIME.format(new Date(latest.timestamp))}`
-      : "No fresh reading in this period";
+      : "No valid reading in this period";
   }
 
   announce(message) {

@@ -16,11 +16,18 @@ export const GravityTilt = (() => {
     return isAngle(reading?.x) && isAngle(reading?.y);
   }
 
+  function baselineAt(baseline, sampleTime, now) {
+    if (!hasAngles(baseline) || !isPlausibleTimestamp(sampleTime, now)) return null;
+    if (Number.isFinite(baseline.effectiveFrom)) return sampleTime >= baseline.effectiveFrom ? baseline : null;
+    // Older deployments provide only today's confirmed setup. Do not associate it with archived data.
+    return isFresh(sampleTime, now) ? baseline : null;
+  }
+
   function gravity(reading) {
     if (!hasAngles(reading)) return null;
     const roll = reading.x * radiansPerDegree;
     const pitch = reading.y * radiansPerDegree;
-    // Legacy pitch extends through the inverted hemisphere. Roll supplies the sign of Z.
+    // The Node pitch convention extends through the inverted hemisphere. Roll supplies the sign of Z.
     const yz = Math.abs(Math.cos(pitch));
     return {
       x: Math.sin(pitch),
@@ -80,7 +87,7 @@ export const GravityTilt = (() => {
     const planarLength = Math.hypot(alongX, alongY);
     const directionRadians = Math.atan2(alongY, alongX);
     // Keep the threshold names tied to the telemetry fields: Roll (X) tips toward +Y,
-    // Legacy Pitch (Y) tips toward +X. Resolve the angular displacement in that frame.
+    // Pitch (Y) tips toward +X. Resolve the angular displacement in that frame.
     const components = {
       x: relativeTiltDegrees * (alongY / planarLength),
       y: relativeTiltDegrees * (alongX / planarLength)
@@ -127,10 +134,16 @@ export const GravityTilt = (() => {
     return Number.isFinite(timestamp) && timestamp >= 0 && timestamp <= now + futureToleranceMs;
   }
 
+  function structuralTiltAt(reading, effectiveFrom, now = Date.now()) {
+    if (!isAngle(reading?.z) || reading.z < 0 || !isPlausibleTimestamp(reading.timestamp, now)) return null;
+    const known = Number.isFinite(effectiveFrom) ? reading.timestamp >= effectiveFrom : isFresh(reading.timestamp, now);
+    return known ? reading.z : null;
+  }
+
   function timestamp(date, time) {
     // Master writes Vietnam civil time, independent of the viewer's time zone.
     return Date.parse(date + "T" + time + "+07:00");
   }
 
-  return Object.freeze({ defaults, hasAngles, isAngle, gravity, referenceFrame, measure, assess, isFresh, isPlausibleTimestamp, timestamp });
+  return Object.freeze({ defaults, hasAngles, isAngle, gravity, baselineAt, structuralTiltAt, referenceFrame, measure, assess, isFresh, isPlausibleTimestamp, timestamp });
 })();

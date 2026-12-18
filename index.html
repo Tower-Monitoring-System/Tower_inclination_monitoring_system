@@ -222,28 +222,28 @@
               </article>
 
               <article class="tower-summary-card axis-x" id="towerXCard">
-                <p>Current X Roll</p>
+                <p>Average X Roll</p>
                 <strong id="towerCurrentX">—</strong>
                 <span>Roll (degrees)</span>
                 <i class="tower-metric-icon" aria-hidden="true">X</i>
               </article>
 
               <article class="tower-summary-card axis-y" id="towerYCard">
-                <p>Current Y Legacy Pitch</p>
+                <p>Average Y Pitch</p>
                 <strong id="towerCurrentY">—</strong>
-                <span>Legacy Pitch (degrees)</span>
+                <span>Pitch (degrees)</span>
                 <i class="tower-metric-icon" aria-hidden="true">Y</i>
               </article>
 
               <article class="tower-summary-card axis-z" id="towerZCard">
-                <p>Current Z Relative Yaw</p>
+                <p>Average Z Structural Tilt</p>
                 <strong id="towerCurrentZ">—</strong>
-                <span>Gyro-relative yaw (degrees)</span>
+                <span>Node resultant (degrees)</span>
                 <i class="tower-metric-icon" aria-hidden="true">Z</i>
               </article>
 
               <article class="tower-summary-card resultant" id="towerResultantCard">
-                <p>Relative Tilt</p>
+                <p>Average Physical Tilt</p>
                 <strong id="towerResultant">—</strong>
                 <span>From confirmed baseline</span>
                 <i class="tower-metric-icon" aria-hidden="true">◎</i>
@@ -290,7 +290,7 @@
               <article class="tower-chart-card trend-card" aria-labelledby="towerTrendTitle">
                 <header class="tower-chart-header">
                   <div>
-                    <h2 id="towerTrendTitle">Roll &amp; Legacy Pitch History</h2>
+                    <h2 id="towerTrendTitle">(X &amp; Y) Axis Tilt</h2>
                     <span>Tilt in degrees (°)</span>
                   </div>
                   <div class="tower-trend-meta">
@@ -308,17 +308,17 @@
               <article class="tower-chart-card vector-card" aria-labelledby="towerVectorTitle">
                 <header class="tower-chart-header">
                   <div>
-                    <h2 id="towerVectorTitle">Tilt from Baseline</h2>
+                    <h2 id="towerVectorTitle">Average 3-Axis Orientation (X, Y, Z)</h2>
                     <span id="towerLastReading">No sensor reading received yet</span>
                   </div>
-                  <span class="tower-chart-legend axis-legend"><i class="x"></i>+X<i class="y"></i>+Y<i class="z"></i>Baseline +Z</span>
+                  <span class="tower-chart-legend axis-legend"><i class="x"></i>X Roll<i class="y"></i>Y Pitch<i class="z"></i>Orientation</span>
                 </header>
                 <div class="tower-vector-layout">
                   <dl class="tower-axis-values">
-                    <div class="x"><dt>X · Roll (°)</dt><dd id="towerVectorX">—</dd></div>
-                    <div class="y"><dt>Y · Legacy Pitch (°)</dt><dd id="towerVectorY">—</dd></div>
-                    <div class="z"><dt>Z · Relative Yaw (°)</dt><dd id="towerVectorZ">—</dd></div>
-                    <div class="total"><dt>Absolute Tilt</dt><dd id="towerVectorResultant">—</dd></div>
+                    <div class="x"><dt>Avg X · Roll (°)</dt><dd id="towerVectorX">—</dd></div>
+                    <div class="y"><dt>Avg Y · Pitch (°)</dt><dd id="towerVectorY">—</dd></div>
+                    <div class="z"><dt>Avg Z · Structural (°)</dt><dd id="towerVectorZ">—</dd></div>
+                    <div class="total"><dt>Physical tilt</dt><dd id="towerVectorResultant">—</dd></div>
                   </dl>
                   <div class="tower-canvas-wrap tower-vector-wrap">
                     <canvas
@@ -333,9 +333,9 @@
                   </div>
                   <dl class="tower-orientation-summary">
                     <div><dt>Direction</dt><dd id="towerDirection">No direction</dd></div>
-                    <div><dt>Relative Tilt</dt><dd id="towerAngle">—</dd></div>
+                    <div><dt>Tilt Angle</dt><dd id="towerAngle">—</dd></div>
                     <div><dt>Tilt Status</dt><dd class="tower-tilt-assessment offline" id="towerTiltAssessment">Unavailable</dd></div>
-                    <small><i></i>Solid vector: latest measurement<br /><b></b>Dashed line: confirmed baseline<br />Small angles are enlarged for visibility.</small>
+                    <small><i></i>Solid vector: Node orientation<br /><b></b>Dashed line: confirmed baseline<br />Small angles are enlarged for visibility.</small>
                   </dl>
                 </div>
               </article>
@@ -419,7 +419,7 @@
                     </th>
                     <th scope="col"><span>X</span><small>(°)</small></th>
                     <th scope="col"><span>Y</span><small>(°)</small></th>
-                    <th scope="col"><span>Z</span><small>(°)</small></th>
+                    <th scope="col"><span>Z</span><small>(°) · Recorded</small></th>
                     <th scope="col"><span>Battery</span><small>(V)</small></th>
                   </tr>
                 </thead>
@@ -571,7 +571,7 @@
               <section class="settings-section" aria-labelledby="settingsInitialReferenceTitle">
                 <div class="settings-section-heading">
                   <h3 id="settingsInitialReferenceTitle">Confirmed Baseline (°)</h3>
-                  <p>Read-only for the selected tower. Confirm the baseline in Apps Script after the tower is stable.</p>
+                  <p>Confirmed reference from Apps Script.</p>
                 </div>
                 <div class="settings-axis-grid">
                   <label class="settings-field">
@@ -579,8 +579,12 @@
                     <input type="number" data-monitoring-value="baseline.x" readonly placeholder="Unavailable" />
                   </label>
                   <label class="settings-field">
-                    <span>Initial Y Legacy Pitch (°)</span>
+                    <span>Initial Y Pitch (°)</span>
                     <input type="number" data-monitoring-value="baseline.y" readonly placeholder="Unavailable" />
+                  </label>
+                  <label class="settings-field">
+                    <span>Initial Z Structural Tilt (°)</span>
+                    <input type="number" data-monitoring-value="baseline.z" readonly placeholder="Unavailable" />
                   </label>
                 </div>
               </section>
@@ -588,7 +592,7 @@
               <section class="settings-section settings-threshold-section" aria-labelledby="settingsTiltThresholdTitle">
                 <div class="settings-section-heading">
                   <h3 id="settingsTiltThresholdTitle">Tilt Thresholds (°)</h3>
-                  <p>Read-only thresholds from Apps Script for the selected tower.</p>
+                  <p>Warning limits from Apps Script.</p>
                 </div>
                 <div class="settings-axis-grid">
                   <label class="settings-field">
@@ -596,7 +600,7 @@
                     <input type="number" data-monitoring-value="inclination.x" readonly placeholder="Unavailable" />
                   </label>
                   <label class="settings-field">
-                    <span>Y Legacy Pitch Warning (°)</span>
+                    <span>Y Pitch Warning (°)</span>
                     <input type="number" data-monitoring-value="inclination.y" readonly placeholder="Unavailable" />
                   </label>
                   <label class="settings-field">
@@ -714,6 +718,6 @@
     <span id="dashboardToastMessage"></span>
   </div>
 
-  <script type="module" src="./js/app.js?v=20261218.1"></script>
+  <script type="module" src="./js/app.js?v=20261219.1"></script>
 </body>
 </html>

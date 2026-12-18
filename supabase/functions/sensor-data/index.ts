@@ -5,7 +5,7 @@ type SensorRow = {
   Time: string;
   X: number;
   Y: number;
-  Z: number;
+  Z: number | null;
   Battery: number;
 };
 
@@ -181,7 +181,8 @@ function normalizeRow(value: unknown): SensorRow | null {
   const z = normalizeNumber(row.Z, -180, 180);
   const battery = normalizeNumber(row.Battery, 0, 24);
 
-  if (date === null || time === null || x === null || y === null || z === null || battery === null) {
+  const missingZ = row.Z == null || (typeof row.Z === "string" && !row.Z.trim());
+  if (date === null || time === null || x === null || y === null || (!missingZ && z === null) || battery === null) {
     return null;
   }
   return { Date: date, Time: time, X: x, Y: y, Z: z, Battery: battery };
@@ -281,23 +282,31 @@ Deno.serve(async (request) => {
 
 function normalizeMonitoring(value: unknown) {
   if (!value || typeof value !== "object") return null;
-  const { baseline, inclination } = value as {
-    baseline?: { x?: unknown; y?: unknown } | null;
-    inclination?: Record<string, unknown>;
+  const { baseline, inclination, spatialTiltFrom } = value as {
+    baseline?: Record<string, unknown> | null;
+    inclination?: Record<string, unknown> | null;
+    spatialTiltFrom?: unknown;
   };
   const x = normalizeNumber(inclination?.x, 0.1, 90);
   const y = normalizeNumber(inclination?.y, 0.1, 90);
   const criticalMultiplier = normalizeNumber(inclination?.criticalMultiplier, 1, 10);
   const relativeWarning = normalizeNumber(inclination?.relativeWarning, 0.1, 180);
   const relativeCritical = normalizeNumber(inclination?.relativeCritical, 0.1, 180);
-  if (x === null || y === null || criticalMultiplier === null ||
-      relativeWarning === null || relativeCritical === null || relativeCritical <= relativeWarning) return null;
+  const validLimits = x !== null && y !== null && criticalMultiplier !== null &&
+    relativeWarning !== null && relativeCritical !== null && relativeCritical > relativeWarning;
 
   const baselineX = normalizeNumber(baseline?.x, -180, 180);
   const baselineY = normalizeNumber(baseline?.y, -180, 180);
+  const z = normalizeNumber(baseline?.z, 0, 180);
+  const effectiveFrom = normalizeNumber(baseline?.effectiveFrom, 0, Number.MAX_SAFE_INTEGER);
+  const from = normalizeNumber(spatialTiltFrom, 0, Number.MAX_SAFE_INTEGER);
   return {
-    baseline: baselineX === null || baselineY === null ? null : { x: baselineX, y: baselineY },
-    inclination: { x, y, criticalMultiplier, relativeWarning, relativeCritical }
+    baseline: baselineX === null || baselineY === null ? null : {
+      x: baselineX, y: baselineY, ...(z === null ? {} : { z }),
+      ...(effectiveFrom === null ? {} : { effectiveFrom })
+    },
+    inclination: validLimits ? { x, y, criticalMultiplier, relativeWarning, relativeCritical } : null,
+    ...(from === null ? {} : { spatialTiltFrom: from })
   };
 }
 
@@ -368,7 +377,8 @@ async function fetchSensorData(appsScriptUrl: string, sharedSecret: string, towe
           rejected: payload.data.length - data.length,
           generatedAt: new Date().toISOString(),
           truncated: payload.meta?.truncated === true,
-          monitoring: normalizeMonitoring(payload.meta?.monitoring),
+          monitoring: !towerId || payload.meta?.towerId === towerId
+            ? normalizeMonitoring(payload.meta?.monitoring) : null,
           towerId: typeof payload.meta?.towerId === "string" ? payload.meta.towerId : towerId || null
         }
       },

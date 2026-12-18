@@ -17,11 +17,18 @@ const GravityTilt = (() => {
     return isAngle(reading?.x) && isAngle(reading?.y);
   }
 
+  function baselineAt(baseline, sampleTime, now) {
+    if (!hasAngles(baseline) || !isPlausibleTimestamp(sampleTime, now)) return null;
+    if (Number.isFinite(baseline.effectiveFrom)) return sampleTime >= baseline.effectiveFrom ? baseline : null;
+    // Older deployments provide only today's confirmed setup. Do not associate it with archived data.
+    return isFresh(sampleTime, now) ? baseline : null;
+  }
+
   function gravity(reading) {
     if (!hasAngles(reading)) return null;
     const roll = reading.x * radiansPerDegree;
     const pitch = reading.y * radiansPerDegree;
-    // Legacy pitch extends through the inverted hemisphere. Roll supplies the sign of Z.
+    // The Node pitch convention extends through the inverted hemisphere. Roll supplies the sign of Z.
     const yz = Math.abs(Math.cos(pitch));
     return {
       x: Math.sin(pitch),
@@ -81,7 +88,7 @@ const GravityTilt = (() => {
     const planarLength = Math.hypot(alongX, alongY);
     const directionRadians = Math.atan2(alongY, alongX);
     // Keep the threshold names tied to the telemetry fields: Roll (X) tips toward +Y,
-    // Legacy Pitch (Y) tips toward +X. Resolve the angular displacement in that frame.
+    // Pitch (Y) tips toward +X. Resolve the angular displacement in that frame.
     const components = {
       x: relativeTiltDegrees * (alongY / planarLength),
       y: relativeTiltDegrees * (alongX / planarLength)
@@ -128,12 +135,18 @@ const GravityTilt = (() => {
     return Number.isFinite(timestamp) && timestamp >= 0 && timestamp <= now + futureToleranceMs;
   }
 
+  function structuralTiltAt(reading, effectiveFrom, now = Date.now()) {
+    if (!isAngle(reading?.z) || reading.z < 0 || !isPlausibleTimestamp(reading.timestamp, now)) return null;
+    const known = Number.isFinite(effectiveFrom) ? reading.timestamp >= effectiveFrom : isFresh(reading.timestamp, now);
+    return known ? reading.z : null;
+  }
+
   function timestamp(date, time) {
     // Master writes Vietnam civil time, independent of the viewer's time zone.
     return Date.parse(date + "T" + time + "+07:00");
   }
 
-  return Object.freeze({ defaults, hasAngles, isAngle, gravity, referenceFrame, measure, assess, isFresh, isPlausibleTimestamp, timestamp });
+  return Object.freeze({ defaults, hasAngles, isAngle, gravity, baselineAt, structuralTiltAt, referenceFrame, measure, assess, isFresh, isPlausibleTimestamp, timestamp });
 })();
 // END GENERATED GRAVITY TILT
 
@@ -164,6 +177,9 @@ var ALERT_EMAIL_RECHECK_MINUTES_PROPERTY = "ALERT_EMAIL_RECHECK_MINUTES";
 
 var ALERT_INITIAL_X_PROPERTY = "ALERT_INITIAL_X";
 var ALERT_INITIAL_Y_PROPERTY = "ALERT_INITIAL_Y";
+var ALERT_INITIAL_Z_PROPERTY = "ALERT_INITIAL_Z";
+var ALERT_BASELINE_EFFECTIVE_FROM_PROPERTY = "ALERT_BASELINE_EFFECTIVE_FROM";
+var SENSOR_SPATIAL_TILT_FROM_PROPERTY = "SENSOR_SPATIAL_TILT_FROM";
 var ALERT_BASELINE_CONFIRMED_PROPERTY = "ALERT_BASELINE_CONFIRMED";
 var ALERT_TILT_X_PROPERTY = "ALERT_TILT_X";
 var ALERT_TILT_Y_PROPERTY = "ALERT_TILT_Y";
@@ -354,7 +370,7 @@ function doPost(event) {
       });
     }
 
-    var timeZone = spreadsheet.getSpreadsheetTimeZone() || Session.getScriptTimeZone() || "Asia/Ho_Chi_Minh";
+    var timeZone = "Asia/Ho_Chi_Minh";
     var snapshot = loadLatestSensorRows_(sheet, lastRow, indexes, timeZone);
 
     return jsonResponse_({
@@ -1386,7 +1402,8 @@ function normalizeRow_(row, indexes, timeZone) {
   var z = normalizeNumber_(row[indexes.Z], -180, 180);
   var battery = normalizeNumber_(row[indexes.Battery], 0, 24);
 
-  if (date === null || time === null || x === null || y === null || z === null || battery === null) {
+  var missingZ = row[indexes.Z] == null || String(row[indexes.Z]).trim() === "";
+  if (date === null || time === null || x === null || y === null || (!missingZ && z === null) || battery === null) {
     return null;
   }
   return { Date: date, Time: time, X: x, Y: y, Z: z, Battery: battery };
@@ -1697,7 +1714,7 @@ function loadLatestSheetAlertReadings_(config) {
     throw new Error("TWR-01 columns A:F must be Date, Time, X, Y, Z, Battery.");
   }
   var indexes = { Date: 0, Time: 1, X: 2, Y: 3, Z: 4, Battery: 5 };
-  var timeZone = spreadsheet.getSpreadsheetTimeZone() || Session.getScriptTimeZone() || "Asia/Ho_Chi_Minh";
+  var timeZone = "Asia/Ho_Chi_Minh";
   var latestReading = null;
   var now = Date.now();
   var validRows = 0;
@@ -1738,25 +1755,46 @@ function loadLatestSheetAlertReadings_(config) {
   return { latestReading: latestReading, validRows: validRows, rejectedRows: rejectedRows };
 }
 
+function monitoringTimestamp_(source, property) {
+  var raw = String(source.getProperty(property) || "").trim();
+  if (!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\+07:00$/.test(raw)) return null;
+  var millis = Date.parse(raw);
+  return Number.isFinite(millis) && millis >= 0 &&
+    new Date(millis + 7 * 3600000).toISOString().slice(0, 19) === raw.slice(0, 19) ? millis : null;
+}
+
 function getInclinationConfig_(source) {
   var defaults = GravityTilt.defaults;
   var baseline = null;
   if (parseBooleanProperty_(source.getProperty(ALERT_BASELINE_CONFIRMED_PROPERTY), false)) {
-    var x = finitePropertyNumber_(source, ALERT_INITIAL_X_PROPERTY, NaN, -180, 180);
-    var y = finitePropertyNumber_(source, ALERT_INITIAL_Y_PROPERTY, NaN, -180, 180);
-    baseline = { x: x, y: y };
+    var x = normalizeNumber_(source.getProperty(ALERT_INITIAL_X_PROPERTY), -180, 180);
+    var y = normalizeNumber_(source.getProperty(ALERT_INITIAL_Y_PROPERTY), -180, 180);
+    if (x !== null && y !== null) {
+      baseline = { x: x, y: y };
+      var z = normalizeNumber_(source.getProperty(ALERT_INITIAL_Z_PROPERTY), 0, 180);
+      var effectiveFrom = monitoringTimestamp_(source, ALERT_BASELINE_EFFECTIVE_FROM_PROPERTY);
+      if (z !== null) baseline.z = z;
+      if (effectiveFrom !== null) baseline.effectiveFrom = effectiveFrom;
+    }
   }
-  var inclination = {
-    x: finitePropertyNumber_(source, ALERT_TILT_X_PROPERTY, defaults.x, 0.1, 90),
-    y: finitePropertyNumber_(source, ALERT_TILT_Y_PROPERTY, defaults.y, 0.1, 90),
-    criticalMultiplier: defaults.criticalMultiplier,
-    relativeWarning: finitePropertyNumber_(source, ALERT_RELATIVE_WARNING_PROPERTY, defaults.relativeWarning, 0.1, 180),
-    relativeCritical: finitePropertyNumber_(source, ALERT_RELATIVE_CRITICAL_PROPERTY, defaults.relativeCritical, 0.1, 180)
-  };
-  if (inclination.relativeCritical <= inclination.relativeWarning) {
-    throw new Error("ALERT_RELATIVE_TILT_CRITICAL must exceed ALERT_RELATIVE_TILT_WARNING.");
+  var inclination = null;
+  try {
+    var configured = {
+      x: finitePropertyNumber_(source, ALERT_TILT_X_PROPERTY, defaults.x, 0.1, 90),
+      y: finitePropertyNumber_(source, ALERT_TILT_Y_PROPERTY, defaults.y, 0.1, 90),
+      criticalMultiplier: defaults.criticalMultiplier,
+      relativeWarning: finitePropertyNumber_(source, ALERT_RELATIVE_WARNING_PROPERTY, defaults.relativeWarning, 0.1, 180),
+      relativeCritical: finitePropertyNumber_(source, ALERT_RELATIVE_CRITICAL_PROPERTY, defaults.relativeCritical, 0.1, 180)
+    };
+    if (configured.relativeCritical > configured.relativeWarning) inclination = configured;
+  } catch (error) {
+    // An invalid inclination setting must leave baseline metadata and battery alerts available.
+    console.warn("[ALERT][CONFIG] " + error.message);
   }
-  return { baseline: baseline, inclination: inclination };
+  var result = { baseline: baseline, inclination: inclination };
+  var spatialTiltFrom = monitoringTimestamp_(source, SENSOR_SPATIAL_TILT_FROM_PROPERTY);
+  if (spatialTiltFrom !== null) result.spatialTiltFrom = spatialTiltFrom;
+  return result;
 }
 
 function snapshotScriptProperties_(properties) {
@@ -1995,8 +2033,9 @@ function applyTelemetryToAlertState_(telemetry, state, queue, config) {
 function assessCurrentEmailAlert_(state, config, now = Date.now()) {
   var reading = state.latestReading;
   if (!GravityTilt.isFresh(reading?.timestampMs, now)) return null;
-  var measurement = GravityTilt.measure(reading, GravityTilt.referenceFrame(config.baseline));
-  var inclination = GravityTilt.assess(measurement, config.inclination);
+  var baseline = GravityTilt.baselineAt(config.baseline, reading.timestampMs, now);
+  var measurement = GravityTilt.measure(reading, GravityTilt.referenceFrame(baseline));
+  var inclination = config.inclination ? GravityTilt.assess(measurement, config.inclination) : null;
   var battery = assessEmailBattery_(reading.battery, config.battery);
   var level = inclination?.level === "critical" || battery.level === "critical"
     ? "critical"
@@ -2153,6 +2192,7 @@ function buildEmailAlertEvent_(reading, measurement, warnings, config, reason) {
   });
 
   var detectedAt = reading.date + " " + reading.time;
+  var structuralTilt = GravityTilt.structuralTiltAt({ z: reading.z, timestamp: reading.timestampMs }, config.spatialTiltFrom);
   var message = [
     "TOWER INCLINATION MONITORING SYSTEM",
     "",
@@ -2166,8 +2206,8 @@ function buildEmailAlertEvent_(reading, measurement, warnings, config, reason) {
     "",
     "Current measurements:",
     "Latest X (Roll): " + Number(reading.x).toFixed(2) + "°",
-    "Latest Y (Legacy Pitch): " + Number(reading.y).toFixed(2) + "°",
-    "Latest Z (Relative Yaw): " + Number(reading.z).toFixed(2) + "°",
+    "Latest Y (Pitch): " + Number(reading.y).toFixed(2) + "°",
+    "Latest Z (Structural Tilt): " + formatEmailAngle_(structuralTilt),
     "Absolute tilt: " + formatEmailAngle_(measurement?.absoluteTiltDegrees),
     "Relative tilt: " + formatEmailAngle_(measurement?.relativeTiltDegrees),
     "Battery: " + Number(reading.battery).toFixed(2) + " V"
@@ -2196,7 +2236,7 @@ function buildEmailAlertEvent_(reading, measurement, warnings, config, reason) {
       relative_tilt: formatEmailAngle_(measurement?.relativeTiltDegrees),
       current_x: Number(reading.x).toFixed(2),
       current_y: Number(reading.y).toFixed(2),
-      current_z: Number(reading.z).toFixed(2),
+      current_z: Number.isFinite(structuralTilt) ? structuralTilt.toFixed(2) : "Unavailable",
       battery: Number(reading.battery).toFixed(2)
     }
   };

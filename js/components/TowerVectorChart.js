@@ -1,4 +1,4 @@
-import { CHART_CONSTANTS } from "../core/constants.js?v=20261218.1";
+import { CHART_CONSTANTS } from "../core/constants.js?v=20261219.1";
 
 const COLORS = Object.freeze({
   x: "#176ff2",
@@ -21,10 +21,8 @@ const VIEW = Object.freeze({
 });
 
 function viewModelSignature(viewModel) {
-  const latest = viewModel?.latest;
-  return latest
-    ? `${latest.timestamp}|${viewModel.directionRadians}|${viewModel.relativeTiltDegrees}|${viewModel.status}`
-    : "empty";
+  return JSON.stringify([viewModel?.station?.id, viewModel?.latest?.timestamp, viewModel?.currentVector,
+    viewModel?.baselineVector, viewModel?.relativeTiltDegrees, viewModel?.readingStatus]);
 }
 
 function clamp(value, minimum, maximum) {
@@ -43,17 +41,13 @@ function normalizeDegrees(value) {
   return ((number % VIEW.fullRotation) + VIEW.fullRotation) % VIEW.fullRotation;
 }
 
-function visualTiltDegrees(actualTilt) {
-  if (actualTilt < 0.05) {
-    return actualTilt;
-  }
-  if (actualTilt <= 2) {
-    return 2 + (actualTilt * 3);
-  }
-  if (actualTilt < 10) {
-    return 8 + ((actualTilt - 2) * 0.25);
-  }
-  return actualTilt;
+function visualVector(vector) {
+  const horizontal = Math.hypot(vector.x, vector.y);
+  if (horizontal <= 1e-12) return vector;
+  const tilt = Math.atan2(horizontal, vector.z) * (180 / Math.PI);
+  const visual = toRadians(tilt <= 2 ? 4 * tilt : tilt < 10 ? 8 + (tilt - 2) * .25 : tilt);
+  const factor = Math.sin(visual) / horizontal;
+  return { x: factor * vector.x, y: factor * vector.y, z: Math.cos(visual) };
 }
 
 function statusColor(status) {
@@ -161,7 +155,7 @@ export class TowerVectorChart {
     const zoom = Math.round(this.zoomLevel * 100);
     this.canvas.setAttribute(
       "aria-label",
-      `Interactive relative tilt for the selected ${this.period} period. Tilt from baseline ${tilt}. View ${angle} degrees around Z. Zoom ${zoom} percent. Drag horizontally to rotate the camera. Use the mouse wheel to zoom in or out.`
+      `Interactive three-axis orientation for the selected ${this.period} period. Tilt from baseline ${tilt}. View ${angle} degrees around Z. Zoom ${zoom} percent. Drag horizontally to rotate the camera. Use the mouse wheel to zoom in or out.`
     );
   }
 
@@ -255,13 +249,8 @@ export class TowerVectorChart {
     if (!this.canvas) {
       return;
     }
-    if (!this.viewModel?.latest) {
-      this.showFallback("No fresh sensor reading in this period.");
-      return;
-    }
-
-    if (!Number.isFinite(this.viewModel.relativeTiltDegrees)) {
-      this.showFallback("Waiting for the confirmed server baseline.");
+    if (!this.viewModel?.currentVector) {
+      this.showFallback("No valid X/Y reading in this period.");
       return;
     }
 
@@ -293,8 +282,8 @@ export class TowerVectorChart {
   }
 
   drawScene(context, width, height) {
-    const total = this.viewModel.relativeTiltDegrees;
-    const origin = { x: width * 0.5, y: height * (total > 90 ? 0.5 : 0.76) };
+    const { currentVector, baselineVector, absoluteTiltDegrees, readingStatus } = this.viewModel;
+    const origin = { x: width * 0.5, y: height * (currentVector.z < 0 || baselineVector?.z < 0 ? 0.5 : 0.76) };
     const baseGroundScale = Math.max(74, Math.min(width * 0.33, height * 0.34, 176));
     const baseVerticalScale = Math.max(142, Math.min(width * 0.48, height * 0.58, 248));
     const groundScale = baseGroundScale * this.zoomLevel;
@@ -309,25 +298,15 @@ export class TowerVectorChart {
     this.drawAxis(context, origin, project({ y: -1.12 }), COLORS.y, "−Y");
     this.drawAxis(context, origin, project({ z: -0.18 }), COLORS.ideal, "−Z");
 
-    const idealEnd = project({ z: 1 });
-    this.drawIdealVertical(context, origin, idealEnd);
+    this.drawAxis(context, origin, project({ z: 1 }), COLORS.ideal, "+Z");
+    if (baselineVector) this.drawBaseline(context, origin, project(visualVector(baselineVector)));
 
-    const directionAzimuth = this.viewModel.directionRadians ?? 0;
-    const displayedTilt = toRadians(visualTiltDegrees(total));
-    const horizontal = Math.sin(displayedTilt);
-    const actualWorld = {
-      x: Math.cos(directionAzimuth) * horizontal,
-      y: Math.sin(directionAzimuth) * horizontal,
-      z: Math.cos(displayedTilt)
-    };
-    const actualGround = { x: actualWorld.x, y: actualWorld.y, z: 0 };
-    const actualEnd = project(actualWorld);
-    const groundEnd = project(actualGround);
-    const vectorColor = statusColor(this.viewModel.status);
-
-    if (total >= 0.05 && Number.isFinite(this.viewModel.directionRadians)) {
-      this.drawDirectionGuide(context, origin, project, directionAzimuth, vectorColor);
-      this.drawTiltSector(context, origin, project, directionAzimuth, displayedTilt, vectorColor);
+    const actual = visualVector(currentVector);
+    const actualEnd = project(actual);
+    const groundEnd = project({ x: actual.x, y: actual.y });
+    const vectorColor = statusColor(readingStatus);
+    if (absoluteTiltDegrees >= .05 && absoluteTiltDegrees <= 179.95) {
+      this.drawDirectionGuide(context, origin, project, Math.atan2(actual.y, actual.x), vectorColor);
       this.drawProjection(context, origin, groundEnd, actualEnd, vectorColor);
     }
     this.drawTowerVector(context, origin, actualEnd, vectorColor);
@@ -413,7 +392,7 @@ export class TowerVectorChart {
     context.restore();
   }
 
-  drawIdealVertical(context, origin, idealEnd) {
+  drawBaseline(context, origin, idealEnd) {
     context.save();
     context.strokeStyle = COLORS.ideal;
     context.fillStyle = COLORS.ideal;
@@ -429,7 +408,7 @@ export class TowerVectorChart {
     context.fill();
     context.font = '700 10px Inter, "Segoe UI", sans-serif';
     context.textAlign = "left";
-    context.fillText("Initial reference (+Z)", idealEnd.x + 8, idealEnd.y + 4);
+    context.fillText("Confirmed baseline", idealEnd.x + 8, idealEnd.y + 4);
     context.restore();
   }
 
@@ -493,38 +472,6 @@ export class TowerVectorChart {
     context.restore();
   }
 
-  drawTiltSector(context, origin, project, directionAzimuth, tiltRadians, color) {
-    const radius = 0.42;
-    const points = [];
-    for (let index = 0; index <= 20; index += 1) {
-      const angle = tiltRadians * (index / 20);
-      points.push(project({
-        x: Math.cos(directionAzimuth) * Math.sin(angle) * radius,
-        y: Math.sin(directionAzimuth) * Math.sin(angle) * radius,
-        z: Math.cos(angle) * radius
-      }));
-    }
-    context.save();
-    context.fillStyle = `${color}18`;
-    context.strokeStyle = color;
-    context.lineWidth = 1.5;
-    context.beginPath();
-    context.moveTo(origin.x, origin.y);
-    points.forEach((point) => context.lineTo(point.x, point.y));
-    context.closePath();
-    context.fill();
-    context.beginPath();
-    points.forEach((point, index) => {
-      if (index === 0) {
-        context.moveTo(point.x, point.y);
-      } else {
-        context.lineTo(point.x, point.y);
-      }
-    });
-    context.stroke();
-    context.restore();
-  }
-
   drawProjection(context, origin, groundEnd, actualEnd, color) {
     context.save();
     context.strokeStyle = `${color}82`;
@@ -575,7 +522,10 @@ export class TowerVectorChart {
   }
 
   drawTiltTag(context, width, height, actualEnd, color) {
-    const text = `Relative tilt ${this.viewModel.relativeTiltDegrees.toFixed(2)}°`;
+    const { relativeTiltDegrees, absoluteTiltDegrees } = this.viewModel;
+    const text = Number.isFinite(relativeTiltDegrees)
+      ? `Physical tilt ${relativeTiltDegrees.toFixed(2)}°`
+      : `From +Z ${absoluteTiltDegrees.toFixed(2)}°`;
     context.save();
     context.font = '800 10px Inter, "Segoe UI", sans-serif';
     const tagWidth = Math.ceil(context.measureText(text).width) + 16;

@@ -1,7 +1,7 @@
 import {
   DEFAULT_SYSTEM_SETTINGS,
   mergeSystemSettings
-} from "../core/settingsDefaults.js?v=20261218.1";
+} from "../core/settingsDefaults.js?v=20261219.1";
 
 export class Esp32SettingsAdapter {
   constructor(options = {}) {

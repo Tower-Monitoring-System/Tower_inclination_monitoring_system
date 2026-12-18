@@ -19,10 +19,14 @@ const sdk = `export function createClient() {
 new (require('node:vm').Script)(sdk.replace('export function', 'function'));
 const monitoring = { baseline: { x: 0, y: 0 },
   inclination: { x: 0.5, y: 0.5, criticalMultiplier: 1.5, relativeWarning: 0.5, relativeCritical: 0.75 } };
+const contentTypes = {
+  '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css',
+  '.svg': 'image/svg+xml', '.png': 'image/png', '.jpg': 'image/jpeg'
+};
 const initialRows = [
-  { Date: '2026-10-07', Time: '10:08:10', X: 2.65, Y: 3.76, Z: .79, Battery: 13.41 },
-  { Date: '2026-10-07', Time: '10:08:20', X: 2.79, Y: 3.79, Z: .81, Battery: 13.41 },
-  { Date: '2026-10-07', Time: '10:08:30', X: 2.84, Y: 3.82, Z: .86, Battery: 13.41 }
+  { Date: '2026-10-07', Time: '10:08:10', X: 2.65, Y: 3.76, Z: 4.60, Battery: 13.41 },
+  { Date: '2026-10-07', Time: '10:08:20', X: 2.79, Y: 3.79, Z: 4.71, Battery: 13.41 },
+  { Date: '2026-10-07', Time: '10:08:30', X: 2.84, Y: 3.82, Z: 4.76, Battery: 13.41 }
 ];
 
 (async () => {
@@ -32,10 +36,12 @@ const initialRows = [
       response.writeHead(404).end(); return;
     }
     try {
-      response.setHeader('Content-Type', file.endsWith('.js') ? 'text/javascript' : file.endsWith('.css') ? 'text/css' : 'text/html');
+      response.setHeader('Content-Type', contentTypes[path.extname(file)]);
       response.end(await fs.readFile(file));
     } catch { response.writeHead(404).end(); }
   });
+  const screenshots = process.env.TOWER_SMOKE_SCREENSHOTS;
+  if (screenshots) await fs.mkdir(screenshots, { recursive: true });
   let browser;
   let page;
   const consoleErrors = [];
@@ -44,8 +50,14 @@ const initialRows = [
     await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
     const origin = `http://127.0.0.1:${server.address().port}`;
     browser = await chromium.launch({ headless: true, executablePath: process.argv[3] || undefined });
-    const context = await browser.newContext({ viewport: { width: 1440, height: 1080 }, timezoneId: 'Asia/Ho_Chi_Minh' });
+    const context = await browser.newContext({ viewport: { width: 1440, height: 1080 }, timezoneId: 'UTC' });
     await context.addInitScript(() => {
+      const fillText = CanvasRenderingContext2D.prototype.fillText;
+      window.orientationLabels = [];
+      CanvasRenderingContext2D.prototype.fillText = function (text, ...args) {
+        if (this.canvas.id === 'towerVectorCanvas') window.orientationLabels.push(text);
+        return fillText.call(this, text, ...args);
+      };
       localStorage.setItem('tower-monitor.tower-registry.v1', JSON.stringify({ version: 1, towers: [
         { id: 'TWR-01', name: 'Trạm 1', location: 'Test', addedAt: '2026-10-07T00:00:00Z' },
         { id: 'TWR-02', name: 'Trạm 2', location: 'Test', addedAt: '2026-10-07T00:00:01Z' }
@@ -68,7 +80,7 @@ const initialRows = [
         const towerId = route.request().postDataJSON().towerId;
         calls.push(towerId);
         if (calls.length === 1) await initialGate;
-        const data = towerId === 'TWR-02' ? [{ Date: '2026-10-07', Time: '10:08:30', X: 0, Y: 0, Z: 0, Battery: 12.5 }] : rows;
+        const data = towerId === 'TWR-02' ? [{ Date: '2026-10-07', Time: '10:08:30', X: -3, Y: 4, Z: null, Battery: 12.5 }] : rows;
         return route.fulfill({ status: fail ? 502 : 200, contentType: 'application/json', headers: { 'Access-Control-Allow-Origin': '*' },
           body: JSON.stringify(fail ? { ok: false, error: 'Sensor data source is unavailable.' }
             : { ok: true, data, meta: { towerId, monitoring: towerId === "TWR-01" ? monitoring : null, generatedAt: new Date().toISOString() } }) });
@@ -92,8 +104,14 @@ const initialRows = [
     assert.equal(await page.locator('#alertsTableBody > tr:not(.alerts-detail-row)').count(), 1);
     await page.locator('[data-nav-target="List"]').first().click();
     assert.equal(await page.locator('#sensorTableBody > tr').count(), 3);
+    const downloadEvent = page.waitForEvent('download');
+    await page.locator('#listExportButton').click();
+    const workbook = await downloadEvent;
+    assert.match(workbook.suggestedFilename(), /\.xlsx$/);
+    assert.equal(await workbook.failure(), null);
+    assert.equal((await fs.readFile(await workbook.path())).subarray(0, 2).toString(), 'PK');
 
-    rows = [...rows, { Date: '2026-10-07', Time: '10:08:40', X: 3.12, Y: 3.88, Z: .92, Battery: 13.40 }];
+    rows = [...rows, { Date: '2026-10-07', Time: '10:08:40', X: 3.12, Y: 3.88, Z: 4.98, Battery: 13.40 }];
     // Wait on the actual 15-second poll, with no MQTT or manual navigation.
     await page.waitForFunction(() => document.querySelector('#sensorTableBody')?.textContent.includes('10:08:40'), null, { timeout: 25000 });
     await page.locator('[data-nav-target="Towers"]').first().click();
@@ -106,20 +124,55 @@ const initialRows = [
     fail = false;
     await page.locator('#towerRefreshButton').click();
     await page.waitForFunction(() => document.querySelector('#towerErrorBanner').hidden);
+    await page.evaluate(() => { window.orientationLabels.length = 0; });
     await page.locator('#towerSelect').selectOption('TWR-02');
     await page.waitForFunction(() => document.querySelector('#towerCurrentBattery')?.textContent === '12.50 V');
-    assert.equal(await page.locator('#towerCurrentX').textContent(), '0.00°');
+    assert.equal(await page.locator('#towerCurrentX').textContent(), '-3.00°');
+    assert.equal(await page.locator('#towerCurrentZ').textContent(), '—');
+    assert.equal(await page.locator('#towerResultant').textContent(), '—');
+    await page.waitForFunction(() => window.orientationLabels.some(label => label.startsWith('From +Z ')));
+    assert.ok(!await page.evaluate(() => window.orientationLabels.includes('Confirmed baseline')));
+    assert.ok(!await page.locator('#towerVectorFallback').isVisible());
+    if (screenshots) {
+      await page.screenshot({ path: path.join(screenshots, 'tower-dashboard-no-baseline.png'), fullPage: true });
+    }
     await page.locator('#towerSelect').selectOption('TWR-01');
     await page.waitForFunction(() => document.querySelector('#towerCurrentX')?.textContent === '3.12°');
+    await page.waitForFunction(() => window.orientationLabels.includes('Confirmed baseline'));
+    if (screenshots) {
+      await page.waitForFunction(() => !document.querySelector('#dashboardToast').classList.contains('is-visible'));
+      await page.screenshot({ path: path.join(screenshots, 'tower-dashboard-desktop.png'), fullPage: true, animations: 'disabled' });
+    }
     await page.locator('[data-nav-target="System settings"]').first().click();
     assert.equal(await page.locator('[data-monitoring-value="baseline.x"]').inputValue(), '0');
     assert.equal(await page.locator('[data-monitoring-value="baseline.x"]').getAttribute('readonly'), '');
+    await page.locator('#towerManagementId').fill('TWR-03');
+    await page.locator('#towerManagementName').fill('Tower Smoke');
+    await page.locator('#towerManagementLocation').fill('Test position');
+    await page.locator('#towerManagementSave').click();
+    await page.waitForFunction(() => document.querySelector('#towerManagementTableBody').textContent.includes('TWR-03'));
     await page.locator('[data-nav-target="Towers"]').first().click();
+    await page.locator('#towerSelect').selectOption('TWR-01');
+    await page.waitForFunction(() => document.querySelector('#towerCurrentX')?.textContent === '3.12°');
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.waitForFunction(() => {
+      const canvas = document.querySelector('#towerVectorCanvas');
+      return canvas.clientWidth > 150 && canvas.clientWidth <= window.innerWidth
+        && document.querySelector('#sidebar').getBoundingClientRect().right <= 1;
+    });
+    assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth));
+    if (screenshots) {
+      await page.waitForFunction(() => !document.querySelector('#dashboardToast').classList.contains('is-visible'));
+      await page.screenshot({ path: path.join(screenshots, 'tower-dashboard-mobile.png'), fullPage: true, animations: 'disabled' });
+    }
     await page.clock.setFixedTime(new Date("2026-10-07T12:00:00+07:00"));
     await page.locator('#towerRefreshButton').click();
-    await page.waitForFunction(() => document.querySelector('#towerCurrentX')?.textContent === '—');
+    await page.waitForFunction(() => document.querySelector('#towerSelectedStatus')?.textContent === 'Offline');
+    assert.equal(await page.locator('#towerCurrentX').textContent(), '3.12°');
+    assert.equal(await page.locator('#towerResultant').textContent(), '—');
+    assert.ok(!await page.locator('#towerVectorFallback').isVisible());
     assert.deepEqual(errors, []);
-    console.log('BROWSER_SMOKE_OK: first load, navigation, polling, history retention, recovery, tower switching, confirmed baseline, stale readings; source requests=' + calls.length);
+    console.log('BROWSER_SMOKE_OK: shared polling, Excel, tower management, 3D with and without baseline, history, desktop/mobile; source requests=' + calls.length);
   } catch (error) {
     console.error('BROWSER_DIAGNOSTICS', consoleErrors);
     console.error('BROWSER_PAGE', page?.url());

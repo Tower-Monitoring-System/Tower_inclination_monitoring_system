@@ -128,7 +128,7 @@ function inlineStringCell(reference, value, style = 0) {
 }
 
 function numberCell(reference, value) {
-  return `<c r="${reference}" t="n"><v>${Number(value)}</v></c>`;
+  return Number.isFinite(value) ? `<c r="${reference}" t="n"><v>${value}</v></c>` : "";
 }
 
 function buildWorksheet(readings) {

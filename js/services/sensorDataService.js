@@ -1,7 +1,7 @@
-import { GravityTilt } from "../logic/gravityTilt.js?v=20261218.1";
-import { SENSOR_DATA_CONFIG } from "../core/config.js?v=20261218.1";
+import { GravityTilt } from "../logic/gravityTilt.js?v=20261219.1";
+import { SENSOR_DATA_CONFIG } from "../core/config.js?v=20261219.1";
 import { SUPABASE_CONFIG } from "../core/supabaseConfig.js";
-import { normalizeSensorListPayload } from "../logic/sensorDataProcessor.js?v=20261218.1";
+import { normalizeSensorListPayload } from "../logic/sensorDataProcessor.js?v=20261219.1";
 import { getSupabaseClient } from "./supabaseClient.js?v=20260901.1";
 
 export class SensorDataRequestError extends Error {
@@ -208,7 +208,8 @@ export class SensorDataService {
             : new Date().toISOString(),
           towerId: options.towerId || payload?.meta?.towerId || null,
           truncated: payload?.meta?.truncated === true,
-          monitoring: readMonitoring(payload?.meta?.monitoring)
+          monitoring: !options.towerId || payload?.meta?.towerId === options.towerId
+            ? readMonitoring(payload?.meta?.monitoring) : null
         })
       });
     } catch (error) {
@@ -245,13 +246,19 @@ export class SensorDataService {
 }
 
 function readMonitoring(monitoring) {
-  const { baseline, inclination } = monitoring || {};
-  if (!inclination) return null;
-  const { x, y, criticalMultiplier, relativeWarning, relativeCritical } = inclination;
-  if (![x, y, criticalMultiplier, relativeWarning, relativeCritical]
-    .every(value => Number.isFinite(value) && value > 0) || relativeCritical <= relativeWarning) return null;
+  if (!monitoring || typeof monitoring !== "object") return null;
+  const { baseline, inclination, spatialTiltFrom } = monitoring;
+  const { x, y, criticalMultiplier, relativeWarning, relativeCritical } = inclination || {};
+  const validLimits = [x, y, criticalMultiplier, relativeWarning, relativeCritical]
+    .every(value => Number.isFinite(value) && value > 0) && relativeCritical > relativeWarning;
   return Object.freeze({
-    baseline: GravityTilt.hasAngles(baseline) ? Object.freeze({ x: baseline.x, y: baseline.y }) : null,
-    inclination: Object.freeze({ x, y, criticalMultiplier, relativeWarning, relativeCritical })
+    baseline: GravityTilt.hasAngles(baseline) ? Object.freeze({
+      x: baseline.x, y: baseline.y,
+      ...(GravityTilt.isAngle(baseline.z) && baseline.z >= 0 ? { z: baseline.z } : {}),
+      ...(Number.isSafeInteger(baseline.effectiveFrom) && baseline.effectiveFrom >= 0
+        ? { effectiveFrom: baseline.effectiveFrom } : {})
+    }) : null,
+    inclination: validLimits ? Object.freeze({ x, y, criticalMultiplier, relativeWarning, relativeCritical }) : null,
+    ...(Number.isSafeInteger(spatialTiltFrom) && spatialTiltFrom >= 0 ? { spatialTiltFrom } : {})
   });
 }

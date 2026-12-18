@@ -1,4 +1,4 @@
-import { CHART_CONSTANTS } from "../core/constants.js?v=20261218.1";
+import { CHART_CONSTANTS } from "../core/constants.js?v=20261219.1";
 
 function clamp(value, minimum, maximum) {
   return Math.min(maximum, Math.max(minimum, value));
@@ -6,7 +6,7 @@ function clamp(value, minimum, maximum) {
 
 const AXES = Object.freeze([
   Object.freeze({ key: "x", label: "X Roll", color: "#176ff2" }),
-  Object.freeze({ key: "y", label: "Y Legacy Pitch", color: "#14833b" })
+  Object.freeze({ key: "y", label: "Y Pitch", color: "#14833b" })
 ]);
 
 const TOOLTIP_TIME = new Intl.DateTimeFormat("en-US", {

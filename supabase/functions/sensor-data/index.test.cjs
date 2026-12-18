@@ -271,21 +271,25 @@ test('the response preserves the upstream history limit flag without deriving it
   assert.equal((await (await h.request()).json()).meta.truncated, false);
 });
 
-test('authenticated monitoring metadata is allowlisted and the Yaw row is preserved', async () => {
+test('authenticated monitoring metadata is allowlisted, tower-scoped, and historical Z stays raw', async () => {
   const h = harness();
   const inclination = { x: 0.5, y: 0.4, criticalMultiplier: 1.5, relativeWarning: 0.6, relativeCritical: 0.9 };
+  const effectiveFrom = Date.parse('2026-10-07T08:30:00+07:00');
+  const spatialTiltFrom = Date.parse('2026-10-07T07:00:00+07:00');
   h.respond(() => new Response(JSON.stringify({
     ok: true,
     data: [{ ...sample(), Z: -175 }],
     meta: { towerId: 'TWR-01', monitoring: {
-      baseline: { x: 0, y: -1, z: 5 }, inclination: { ...inclination, z: 40 }, token: 'must-stay-upstream'
+      baseline: { x: 0, y: -1, z: 5, effectiveFrom }, spatialTiltFrom, inclination: { ...inclination, z: 40 }, token: 'must-stay-upstream'
     } }
   })));
   const denied = await h.request('TWR-01', 'viewer');
   assert.equal(denied.status, 403);
   assert.equal(h.requests.length, 0);
   const allowed = await (await h.request('TWR-01', 'operator')).json();
-  assert.deepEqual(allowed.meta.monitoring, { baseline: { x: 0, y: -1 }, inclination });
+  assert.deepEqual(allowed.meta.monitoring, { baseline: { x: 0, y: -1, z: 5, effectiveFrom }, spatialTiltFrom, inclination });
+  const otherTower = await (await h.request('TWR-02', 'operator')).json();
+  assert.equal(otherTower.meta.monitoring, null);
   assert.equal(allowed.data[0].Z, -175);
   assert.equal(JSON.stringify(allowed).includes('must-stay-upstream'), false);
 });

@@ -1,4 +1,4 @@
-import { SETTINGS_LIMITS, mergeSystemSettings } from "../core/settingsDefaults.js?v=20261218.1";
+import { SETTINGS_LIMITS, mergeSystemSettings } from "../core/settingsDefaults.js?v=20261219.1";
 
 function setNestedValue(target, path, value) {
   const [group, field] = path.split(".");
@@ -12,6 +12,7 @@ function formatTilt(value) {
 }
 
 const ADDED_AT_FORMAT = new Intl.DateTimeFormat("en-GB", {
+  timeZone: "Asia/Ho_Chi_Minh",
   day: "2-digit",
   month: "2-digit",
   year: "numeric",
@@ -516,7 +517,7 @@ export class SettingsPage {
       return;
     }
     this.elements.currentValues.textContent = this.currentTilt
-      ? `Sample read · X Roll ${formatTilt(this.currentTilt.x)}° · Y Legacy Pitch ${formatTilt(this.currentTilt.y)}° · Z Relative Yaw ${formatTilt(this.currentTilt.z)}°`
+      ? `Sample read · X Roll ${formatTilt(this.currentTilt.x)}° · Y Pitch ${formatTilt(this.currentTilt.y)}° · Z Structural Tilt ${Number.isFinite(this.currentTilt.z) ? formatTilt(this.currentTilt.z) + "°" : "—"}`
       : "Read the latest sample to check the sensor values.";
   }
 
