@@ -1,4 +1,4 @@
-import { SETTINGS_LIMITS, mergeSystemSettings } from "../core/settingsDefaults.js?v=20261219.1";
+import { SETTINGS_LIMITS, mergeSystemSettings } from "../core/settingsDefaults.js?v=20261220.1";
 
 function setNestedValue(target, path, value) {
   const [group, field] = path.split(".");

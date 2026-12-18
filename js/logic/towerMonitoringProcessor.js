@@ -1,6 +1,8 @@
-import { STATION_STATUS } from "../core/constants.js?v=20261219.1";
-import { createAlertConfiguration } from "../core/settingsDefaults.js?v=20261219.1";
-import { GravityTilt } from "./gravityTilt.js?v=20261219.1";
+import { STATION_STATUS } from "../core/constants.js?v=20261220.1";
+import { createAlertConfiguration } from "../core/settingsDefaults.js?v=20261220.1";
+import { GravityTilt } from "./gravityTilt.js?v=20261220.1";
+
+import { projectHistoricalReadings } from "./historyPeriods.js";
 
 const DIRECTION_LABELS = ["+X", "+X / +Y", "+Y", "−X / +Y", "−X", "−X / −Y", "−Y", "+X / −Y"];
 const VIETNAM_TIME = new Intl.DateTimeFormat("en-CA", {
@@ -153,11 +155,17 @@ export function createTowerViewModel(station, readings, options = {}) {
   if (!station) return null;
   const configuration = options.configuration || createAlertConfiguration(options.settings);
   const safeReadings = Array.isArray(readings) ? readings : [];
-  const visibleReadings = options.filter ? filterTowerReadings(safeReadings, options.filter) : safeReadings;
   const now = options.now ?? Date.now();
+  // Project the verified run before filtering so its first visible point can use earlier samples.
+  const displayReadings = projectHistoricalReadings(safeReadings, configuration.historyPeriods, now);
+  const visibleReadings = options.filter ? filterTowerReadings(displayReadings, options.filter) : displayReadings;
   const latest = latestTowerReading(visibleReadings, now, GravityTilt.isPlausibleTimestamp);
   const live = latestFreshTowerReading(safeReadings, now);
-  const frame = GravityTilt.referenceFrame(GravityTilt.baselineAt(configuration.baseline, latest?.timestamp, now));
+  const period = latest?.historyPeriod;
+  const baseline = period ? {
+    ...period.baseline, effectiveFrom: period.effectiveFrom, effectiveThrough: period.effectiveThrough
+  } : configuration.baseline;
+  const frame = GravityTilt.referenceFrame(GravityTilt.baselineAt(baseline, latest?.timestamp, now));
   const orientation = GravityTilt.measure(latest, frame);
   const liveFrame = GravityTilt.referenceFrame(GravityTilt.baselineAt(configuration.baseline, live?.timestamp, now));
   const assessment = configuration.inclination
@@ -167,15 +175,18 @@ export function createTowerViewModel(station, readings, options = {}) {
     ? GravityTilt.assess(GravityTilt.measure(live, liveFrame), configuration.inclination)
     : null;
   const currentVector = GravityTilt.gravity(latest);
-  const directionRadians = frame ? orientation?.directionRadians
-    : currentVector && Math.hypot(currentVector.x, currentVector.y) > 1e-12
-      ? Math.atan2(currentVector.y, currentVector.x) : null;
+  const absoluteDirectionRadians = currentVector && Math.hypot(currentVector.x, currentVector.y) > 1e-12
+    ? Math.atan2(currentVector.y, currentVector.x) : null;
+  const directionRadians = period || !frame ? absoluteDirectionRadians : orientation?.directionRadians;
   return Object.freeze({
     station,
     latest,
+    visibleReadings,
     currentVector,
     baselineVector: frame?.vertical ?? null,
-    structuralTiltDegrees: GravityTilt.structuralTiltAt(latest, configuration.spatialTiltFrom, now),
+    structuralTiltDegrees: GravityTilt.structuralTiltAt(
+      latest, period?.effectiveFrom ?? configuration.spatialTiltFrom, now, period?.effectiveThrough
+    ),
     absoluteTiltDegrees: orientation?.absoluteTiltDegrees ?? null,
     relativeTiltDegrees: orientation?.relativeTiltDegrees ?? null,
     directionRadians: directionRadians ?? null,

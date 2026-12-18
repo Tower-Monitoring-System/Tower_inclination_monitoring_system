@@ -280,12 +280,30 @@ Deno.serve(async (request) => {
   return new Response(result.body, { status: result.status, headers: responseHeaders(corsOrigin) });
 });
 
-function normalizeMonitoring(value: unknown) {
+function normalizeHistoryPeriods(value: unknown, towerId: unknown) {
+  if (!Array.isArray(value)) return [];
+  return value.flatMap(period => {
+    const { effectiveFrom, effectiveThrough, baseline, zConvention, aggregation } = period ?? {};
+    if (typeof towerId !== "string" || period?.towerId !== towerId ||
+        !Number.isSafeInteger(effectiveFrom) || effectiveFrom < 0 ||
+        !Number.isSafeInteger(effectiveThrough) || effectiveThrough < effectiveFrom ||
+        zConvention !== "structural-tilt" || aggregation !== "three-records") return [];
+    const x = normalizeNumber(baseline?.x, -180, 180);
+    const y = normalizeNumber(baseline?.y, -180, 180);
+    const z = normalizeNumber(baseline?.z, 0, 180);
+    return x === null || y === null || z === null ? [] : [{
+      towerId, effectiveFrom, effectiveThrough, baseline: { x, y, z }, zConvention, aggregation
+    }];
+  });
+}
+
+function normalizeMonitoring(value: unknown, towerId: unknown) {
   if (!value || typeof value !== "object") return null;
-  const { baseline, inclination, spatialTiltFrom } = value as {
+  const { baseline, inclination, spatialTiltFrom, historyPeriods } = value as {
     baseline?: Record<string, unknown> | null;
     inclination?: Record<string, unknown> | null;
     spatialTiltFrom?: unknown;
+    historyPeriods?: unknown;
   };
   const x = normalizeNumber(inclination?.x, 0.1, 90);
   const y = normalizeNumber(inclination?.y, 0.1, 90);
@@ -300,13 +318,15 @@ function normalizeMonitoring(value: unknown) {
   const z = normalizeNumber(baseline?.z, 0, 180);
   const effectiveFrom = normalizeNumber(baseline?.effectiveFrom, 0, Number.MAX_SAFE_INTEGER);
   const from = normalizeNumber(spatialTiltFrom, 0, Number.MAX_SAFE_INTEGER);
+  const periods = normalizeHistoryPeriods(historyPeriods, towerId);
   return {
     baseline: baselineX === null || baselineY === null ? null : {
       x: baselineX, y: baselineY, ...(z === null ? {} : { z }),
       ...(effectiveFrom === null ? {} : { effectiveFrom })
     },
     inclination: validLimits ? { x, y, criticalMultiplier, relativeWarning, relativeCritical } : null,
-    ...(from === null ? {} : { spatialTiltFrom: from })
+    ...(from === null ? {} : { spatialTiltFrom: from }),
+    ...(periods.length ? { historyPeriods: periods } : {})
   };
 }
 
@@ -378,7 +398,7 @@ async function fetchSensorData(appsScriptUrl: string, sharedSecret: string, towe
           generatedAt: new Date().toISOString(),
           truncated: payload.meta?.truncated === true,
           monitoring: !towerId || payload.meta?.towerId === towerId
-            ? normalizeMonitoring(payload.meta?.monitoring) : null,
+            ? normalizeMonitoring(payload.meta?.monitoring, payload.meta?.towerId) : null,
           towerId: typeof payload.meta?.towerId === "string" ? payload.meta.towerId : towerId || null
         }
       },

@@ -2,9 +2,9 @@ import {
   ALERT_SEVERITY,
   ALERT_STATUS,
   ALERT_TYPE
-} from "../core/constants.js?v=20261219.1";
-import { createAlertConfiguration } from "../core/settingsDefaults.js?v=20261219.1";
-import { GravityTilt } from "./gravityTilt.js?v=20261219.1";
+} from "../core/constants.js?v=20261220.1";
+import { createAlertConfiguration } from "../core/settingsDefaults.js?v=20261220.1";
+import { GravityTilt } from "./gravityTilt.js?v=20261220.1";
 
 const VALID_TYPES = new Set(["all", ...Object.values(ALERT_TYPE)]);
 const VALID_SEVERITIES = new Set(["all", ...Object.values(ALERT_SEVERITY)]);

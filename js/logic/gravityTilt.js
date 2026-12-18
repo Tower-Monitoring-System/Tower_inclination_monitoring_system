@@ -18,6 +18,7 @@ export const GravityTilt = (() => {
 
   function baselineAt(baseline, sampleTime, now) {
     if (!hasAngles(baseline) || !isPlausibleTimestamp(sampleTime, now)) return null;
+    if (Number.isFinite(baseline.effectiveThrough) && sampleTime > baseline.effectiveThrough) return null;
     if (Number.isFinite(baseline.effectiveFrom)) return sampleTime >= baseline.effectiveFrom ? baseline : null;
     // Older deployments provide only today's confirmed setup. Do not associate it with archived data.
     return isFresh(sampleTime, now) ? baseline : null;
@@ -134,8 +135,9 @@ export const GravityTilt = (() => {
     return Number.isFinite(timestamp) && timestamp >= 0 && timestamp <= now + futureToleranceMs;
   }
 
-  function structuralTiltAt(reading, effectiveFrom, now = Date.now()) {
+  function structuralTiltAt(reading, effectiveFrom, now = Date.now(), effectiveThrough = null) {
     if (!isAngle(reading?.z) || reading.z < 0 || !isPlausibleTimestamp(reading.timestamp, now)) return null;
+    if (Number.isFinite(effectiveThrough) && reading.timestamp > effectiveThrough) return null;
     const known = Number.isFinite(effectiveFrom) ? reading.timestamp >= effectiveFrom : isFresh(reading.timestamp, now);
     return known ? reading.z : null;
   }

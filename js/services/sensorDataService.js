@@ -1,7 +1,8 @@
-import { GravityTilt } from "../logic/gravityTilt.js?v=20261219.1";
-import { SENSOR_DATA_CONFIG } from "../core/config.js?v=20261219.1";
+import { normalizeHistoryPeriods } from "../logic/historyPeriods.js";
+import { GravityTilt } from "../logic/gravityTilt.js?v=20261220.1";
+import { SENSOR_DATA_CONFIG } from "../core/config.js?v=20261220.1";
 import { SUPABASE_CONFIG } from "../core/supabaseConfig.js";
-import { normalizeSensorListPayload } from "../logic/sensorDataProcessor.js?v=20261219.1";
+import { normalizeSensorListPayload } from "../logic/sensorDataProcessor.js?v=20261220.1";
 import { getSupabaseClient } from "./supabaseClient.js?v=20260901.1";
 
 export class SensorDataRequestError extends Error {
@@ -209,7 +210,7 @@ export class SensorDataService {
           towerId: options.towerId || payload?.meta?.towerId || null,
           truncated: payload?.meta?.truncated === true,
           monitoring: !options.towerId || payload?.meta?.towerId === options.towerId
-            ? readMonitoring(payload?.meta?.monitoring) : null
+            ? readMonitoring(payload?.meta?.monitoring, payload?.meta?.towerId) : null
         })
       });
     } catch (error) {
@@ -245,9 +246,10 @@ export class SensorDataService {
   }
 }
 
-function readMonitoring(monitoring) {
+function readMonitoring(monitoring, towerId) {
   if (!monitoring || typeof monitoring !== "object") return null;
-  const { baseline, inclination, spatialTiltFrom } = monitoring;
+  const { baseline, inclination, spatialTiltFrom, historyPeriods } = monitoring;
+  const periods = normalizeHistoryPeriods(historyPeriods, towerId);
   const { x, y, criticalMultiplier, relativeWarning, relativeCritical } = inclination || {};
   const validLimits = [x, y, criticalMultiplier, relativeWarning, relativeCritical]
     .every(value => Number.isFinite(value) && value > 0) && relativeCritical > relativeWarning;
@@ -259,6 +261,7 @@ function readMonitoring(monitoring) {
         ? { effectiveFrom: baseline.effectiveFrom } : {})
     }) : null,
     inclination: validLimits ? Object.freeze({ x, y, criticalMultiplier, relativeWarning, relativeCritical }) : null,
-    ...(Number.isSafeInteger(spatialTiltFrom) && spatialTiltFrom >= 0 ? { spatialTiltFrom } : {})
+    ...(Number.isSafeInteger(spatialTiltFrom) && spatialTiltFrom >= 0 ? { spatialTiltFrom } : {}),
+    ...(periods.length ? { historyPeriods: periods } : {})
   });
 }

@@ -1,17 +1,16 @@
-import { createAlertConfiguration } from "../core/settingsDefaults.js?v=20261219.1";
-import { TowerTrendChart } from "../components/TowerTrendChart.js?v=20261219.1";
-import { TowerVectorChart } from "../components/TowerVectorChart.js?v=20261219.1";
-import { GravityTilt } from "../logic/gravityTilt.js?v=20261219.1";
-import { TOWERS_CONFIG } from "../core/config.js?v=20261219.1";
+import { createAlertConfiguration } from "../core/settingsDefaults.js?v=20261220.1";
+import { TowerTrendChart } from "../components/TowerTrendChart.js?v=20261220.1";
+import { TowerVectorChart } from "../components/TowerVectorChart.js?v=20261220.1";
+import { GravityTilt } from "../logic/gravityTilt.js?v=20261220.1";
+import { TOWERS_CONFIG } from "../core/config.js?v=20261220.1";
 import {
   createTowerViewModel,
-  filterTowerReadings,
   latestFreshTowerReading,
   localIsoDate,
   mergeTowerReadings,
   normalizeTowerReading,
   shiftLocalDate
-} from "../logic/towerMonitoringProcessor.js?v=20261219.1";
+} from "../logic/towerMonitoringProcessor.js?v=20261220.1";
 
 const STATUS_LABELS = Object.freeze({
   normal: "Stable",
@@ -394,10 +393,6 @@ export class TowersPage {
     };
   }
 
-  filteredReadings() {
-    return filterTowerReadings(this.currentReadings(), this.activeFilter());
-  }
-
   getSelectedTowerId() {
     return this.selectedTowerId;
   }
@@ -455,8 +450,8 @@ export class TowersPage {
     this.renderTowerOptions(stations);
     this.renderFilters();
     this.renderError(stations.length);
-    const filteredReadings = this.filteredReadings();
     const viewModel = this.getViewModel();
+    const filteredReadings = viewModel?.visibleReadings ?? [];
     this.renderMetrics(viewModel);
     this.renderVectorValues(viewModel);
     this.onMonitoringChange?.();

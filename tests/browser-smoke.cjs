@@ -1,6 +1,8 @@
 // Optional full DOM smoke: node tests/browser-smoke.cjs [path-to-playwright]
 // All external calls are intercepted; no real accounts, Sheets, or emails.
 const assert = require('node:assert/strict');
+const { execFileSync } = require('node:child_process');
+const vm = require('node:vm');
 const http = require('node:http');
 const fs = require('node:fs/promises');
 const path = require('node:path');
@@ -42,6 +44,13 @@ const initialRows = [
   });
   const screenshots = process.env.TOWER_SMOKE_SCREENSHOTS;
   if (screenshots) await fs.mkdir(screenshots, { recursive: true });
+  const paperRows = JSON.parse(execFileSync(process.env.PYTHON || 'python', [
+    path.join(__dirname, 'read-paper-workbook.py')
+  ], { encoding: 'utf8' }));
+  const appsScript = await fs.readFile(path.join(root, 'google-apps-script', 'Code.gs'), 'utf8');
+  monitoring.historyPeriods = JSON.parse(vm.runInNewContext(
+    appsScript + '\nJSON.stringify(getVerifiedHistoryPeriods_("TWR-01"));'
+  ));
   let browser;
   let page;
   const consoleErrors = [];
@@ -65,7 +74,7 @@ const initialRows = [
     });
     let releaseInitial;
     const initialGate = new Promise(resolve => { releaseInitial = resolve; });
-    let rows = initialRows;
+    let rows = [...paperRows, ...initialRows];
     let fail = false;
     const calls = [];
     await context.route('**/*', async route => {
@@ -171,8 +180,30 @@ const initialRows = [
     assert.equal(await page.locator('#towerCurrentX').textContent(), '3.12°');
     assert.equal(await page.locator('#towerResultant').textContent(), '—');
     assert.ok(!await page.locator('#towerVectorFallback').isVisible());
+    for (const [day, pitch, z] of [['2026-09-09', '0.14°', '0.16°'], ['2026-09-10', '0.15°', '0.17°']]) {
+      await page.locator('#towerDayPicker').fill(day);
+      await page.waitForFunction(({ pitch, z }) => document.querySelector('#towerCurrentY').textContent === pitch
+        && document.querySelector('#towerCurrentZ').textContent === z, { pitch, z });
+      assert.equal(await page.locator('#towerCurrentX').textContent(), '0.07°');
+      assert.equal(await page.locator('#towerResultant').textContent(), '0.01°');
+      assert.equal(await page.locator('#towerVectorX').textContent(), '0.07°');
+      assert.equal(await page.locator('#towerVectorY').textContent(), pitch);
+      assert.equal(await page.locator('#towerVectorZ').textContent(), z);
+      assert.equal(await page.locator('#towerVectorResultant').textContent(), '0.01°');
+      assert.equal(await page.locator('#towerDirection').textContent(), 'Toward +X / +Y');
+      assert.equal(await page.locator('#towerSelectedStatus').textContent(), 'Offline');
+      if (screenshots) {
+        await page.setViewportSize({ width: 1440, height: 1080 });
+        await page.evaluate(() => {
+          document.activeElement?.blur();
+          window.scrollTo({ top: 0, behavior: 'instant' });
+        });
+        await page.waitForFunction(() => !document.querySelector('#dashboardToast').classList.contains('is-visible'));
+        await page.screenshot({ path: path.join(screenshots, day + '-paper-dashboard.png'), fullPage: true, animations: 'disabled' });
+      }
+    }
     assert.deepEqual(errors, []);
-    console.log('BROWSER_SMOKE_OK: shared polling, Excel, tower management, 3D with and without baseline, history, desktop/mobile; source requests=' + calls.length);
+    console.log('BROWSER_SMOKE_OK: shared polling, Excel, tower management, 3D with and without baseline, history, Figure 11 workbook rows, desktop/mobile; source requests=' + calls.length);
   } catch (error) {
     console.error('BROWSER_DIAGNOSTICS', consoleErrors);
     console.error('BROWSER_PAGE', page?.url());

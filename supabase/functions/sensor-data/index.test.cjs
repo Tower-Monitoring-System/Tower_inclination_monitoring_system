@@ -276,18 +276,29 @@ test('authenticated monitoring metadata is allowlisted, tower-scoped, and histor
   const inclination = { x: 0.5, y: 0.4, criticalMultiplier: 1.5, relativeWarning: 0.6, relativeCritical: 0.9 };
   const effectiveFrom = Date.parse('2026-10-07T08:30:00+07:00');
   const spatialTiltFrom = Date.parse('2026-10-07T07:00:00+07:00');
+  const period = {
+    towerId: 'TWR-01', effectiveFrom: Date.parse('2026-09-08T14:03:33+07:00'),
+    effectiveThrough: Date.parse('2026-09-11T08:03:34+07:00'),
+    baseline: { x: .08, y: .14, z: .16 },
+    zConvention: 'structural-tilt', aggregation: 'three-records'
+  };
   h.respond(() => new Response(JSON.stringify({
     ok: true,
     data: [{ ...sample(), Z: -175 }],
     meta: { towerId: 'TWR-01', monitoring: {
-      baseline: { x: 0, y: -1, z: 5, effectiveFrom }, spatialTiltFrom, inclination: { ...inclination, z: 40 }, token: 'must-stay-upstream'
+      baseline: { x: 0, y: -1, z: 5, effectiveFrom }, spatialTiltFrom, inclination: { ...inclination, z: 40 },
+      historyPeriods: [{ ...period, extra: 'must-stay-upstream' }, { ...period, towerId: 'TWR-02' },
+        { ...period, effectiveThrough: 0 }],
+      token: 'must-stay-upstream'
     } }
   })));
   const denied = await h.request('TWR-01', 'viewer');
   assert.equal(denied.status, 403);
   assert.equal(h.requests.length, 0);
   const allowed = await (await h.request('TWR-01', 'operator')).json();
-  assert.deepEqual(allowed.meta.monitoring, { baseline: { x: 0, y: -1, z: 5, effectiveFrom }, spatialTiltFrom, inclination });
+  assert.deepEqual(allowed.meta.monitoring, {
+    baseline: { x: 0, y: -1, z: 5, effectiveFrom }, spatialTiltFrom, inclination, historyPeriods: [period]
+  });
   const otherTower = await (await h.request('TWR-02', 'operator')).json();
   assert.equal(otherTower.meta.monitoring, null);
   assert.equal(allowed.data[0].Z, -175);

@@ -57,6 +57,7 @@ export function createAlertConfiguration(settings = DEFAULT_SYSTEM_SETTINGS, mon
     baseline: monitoring?.baseline ?? null,
     inclination: monitoring?.inclination ?? null,
     spatialTiltFrom: monitoring?.spatialTiltFrom ?? null,
+    historyPeriods: monitoring?.historyPeriods ?? null,
     battery: Object.freeze({
       warning: normalized.battery.minimumVoltage,
       critical: SETTINGS_LIMITS.battery.minimum

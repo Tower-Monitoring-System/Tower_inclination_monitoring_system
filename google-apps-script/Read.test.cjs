@@ -143,6 +143,14 @@ test('authorized reads expose the confirmed baseline and export distinct start t
   assert.deepEqual(confirmed.meta.monitoring, {
     baseline: { x: 0, y: 0, z: 12, effectiveFrom: Date.parse("2026-10-07T08:30:00+07:00") },
     spatialTiltFrom: Date.parse("2026-10-07T07:00:00+07:00"),
+    historyPeriods: [{
+      towerId: "TWR-01",
+      effectiveFrom: Date.parse("2026-09-08T14:03:33+07:00"),
+      effectiveThrough: Date.parse("2026-09-11T08:03:34+07:00"),
+      baseline: { x: 0.08, y: 0.14, z: 0.16 },
+      zConvention: "structural-tilt",
+      aggregation: "three-records"
+    }],
     inclination: { x: 0.5, y: 0.5, criticalMultiplier: 1.5, relativeWarning: 0.6, relativeCritical: 0.9 }
   });
   assert.equal(JSON.stringify(confirmed).includes('hidden-key'), false);

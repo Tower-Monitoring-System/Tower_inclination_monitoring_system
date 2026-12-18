@@ -19,6 +19,7 @@ const GravityTilt = (() => {
 
   function baselineAt(baseline, sampleTime, now) {
     if (!hasAngles(baseline) || !isPlausibleTimestamp(sampleTime, now)) return null;
+    if (Number.isFinite(baseline.effectiveThrough) && sampleTime > baseline.effectiveThrough) return null;
     if (Number.isFinite(baseline.effectiveFrom)) return sampleTime >= baseline.effectiveFrom ? baseline : null;
     // Older deployments provide only today's confirmed setup. Do not associate it with archived data.
     return isFresh(sampleTime, now) ? baseline : null;
@@ -135,8 +136,9 @@ const GravityTilt = (() => {
     return Number.isFinite(timestamp) && timestamp >= 0 && timestamp <= now + futureToleranceMs;
   }
 
-  function structuralTiltAt(reading, effectiveFrom, now = Date.now()) {
+  function structuralTiltAt(reading, effectiveFrom, now = Date.now(), effectiveThrough = null) {
     if (!isAngle(reading?.z) || reading.z < 0 || !isPlausibleTimestamp(reading.timestamp, now)) return null;
+    if (Number.isFinite(effectiveThrough) && reading.timestamp > effectiveThrough) return null;
     const known = Number.isFinite(effectiveFrom) ? reading.timestamp >= effectiveFrom : isFresh(reading.timestamp, now);
     return known ? reading.z : null;
   }
@@ -351,6 +353,8 @@ function doPost(event) {
         console.warn("[ALERT][CONFIG] " + error.message);
       }
     }
+    var historyPeriods = getVerifiedHistoryPeriods_(resolvedTowerId);
+    if (historyPeriods.length) monitoring = { ...monitoring, historyPeriods: historyPeriods };
     var lastRow = sheet.getLastRow();
     var lastColumn = sheet.getLastColumn();
     if (lastRow < 1 || lastColumn < 1) {
@@ -1753,6 +1757,18 @@ function loadLatestSheetAlertReadings_(config) {
     }
   }
   return { latestReading: latestReading, validRows: validRows, rejectedRows: rejectedRows };
+}
+
+function getVerifiedHistoryPeriods_(towerId) {
+  // Workbook TWR-01 rows 2–68 identify the field run before the next measurement regime.
+  return towerId === "TWR-01" ? [{
+    towerId: "TWR-01",
+    effectiveFrom: GravityTilt.timestamp("2026-09-08", "14:03:33"),
+    effectiveThrough: GravityTilt.timestamp("2026-09-11", "08:03:34"),
+    baseline: { x: 0.08, y: 0.14, z: 0.16 },
+    zConvention: "structural-tilt",
+    aggregation: "three-records"
+  }] : [];
 }
 
 function monitoringTimestamp_(source, property) {
