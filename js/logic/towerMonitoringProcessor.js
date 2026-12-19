@@ -4,7 +4,7 @@ import { STATION_STATUS } from "../core/constants.js?v=20261220.7";
 import { createAlertConfiguration } from "../core/settingsDefaults.js?v=20261220.12";
 import { GravityTilt } from "./gravityTilt.js?v=20261220.12";
 
-import { MeasurementPeriods } from "./historyPeriods.js?v=20261220.12";
+import { MeasurementPeriods } from "./historyPeriods.js?v=20261220.23";
 
 const DIRECTION_LABELS = ["+X", "+X / +Y", "+Y", "−X / +Y", "−X", "−X / −Y", "−Y", "+X / −Y"];
 function finiteAxis(value, fieldName) {
@@ -108,11 +108,22 @@ export function latestFreshTowerReading(readings, now = Date.now()) {
   return latestTowerReading(readings, now, GravityTilt.isFresh);
 }
 
-function formatTiltDirection(orientation) {
-  if (!Number.isFinite(orientation?.directionRadians)) return "No direction";
-  const angle = orientation.directionRadians * (180 / Math.PI);
+function formatTiltDirection(radians) {
+  if (!Number.isFinite(radians)) return "No direction";
+  const angle = radians * (180 / Math.PI);
   const sector = (Math.round(angle / 45) + DIRECTION_LABELS.length) % DIRECTION_LABELS.length;
   return `Toward ${DIRECTION_LABELS[sector]}`;
+}
+
+function directionInNodeFrame(radians, frame) {
+  if (!frame || !Number.isFinite(radians)) return null;
+  const alongX = Math.cos(radians);
+  const alongY = Math.sin(radians);
+  return {
+    x: alongX * frame.x.x + alongY * frame.y.x,
+    y: alongX * frame.x.y + alongY * frame.y.y,
+    z: alongX * frame.x.z + alongY * frame.y.z
+  };
 }
 
 function getTowerSeverity(assessment, online) {
@@ -138,11 +149,10 @@ export function createTowerViewModel(station, readings, options = {}) {
   const displayed = MeasurementPeriods.evaluate(latest, configuration, now, station.id);
   const liveAssessment = live === latest ? displayed.assessment
     : MeasurementPeriods.evaluate(live, configuration, now, station.id).assessment;
-  const { currentVector, baselineVector, structuralTiltDegrees, orientation, assessment } = displayed;
+  const { currentVector, baselineVector, baselineFrame, structuralTiltDegrees, orientation, assessment } = displayed;
   const absoluteDirectionRadians = currentVector && Math.hypot(currentVector.x, currentVector.y) > 1e-12
     ? Math.atan2(currentVector.y, currentVector.x) : null;
-  const directionRadians = latest?.averageSampleCount && baselineVector
-    ? absoluteDirectionRadians : orientation?.directionRadians;
+  const relativeDirectionRadians = orientation?.directionRadians ?? null;
   return Object.freeze({
     station,
     baselineStatus: displayed.baselineStatus,
@@ -154,9 +164,12 @@ export function createTowerViewModel(station, readings, options = {}) {
     structuralTiltDegrees: structuralTiltDegrees ?? null,
     absoluteTiltDegrees: orientation?.absoluteTiltDegrees ?? null,
     relativeTiltDegrees: orientation?.relativeTiltDegrees ?? null,
-    directionRadians: directionRadians ?? null,
+    absoluteDirectionRadians,
+    relativeDirectionRadians,
+    relativeDirectionInNode: directionInNodeFrame(relativeDirectionRadians, baselineFrame),
     assessment,
-    direction: formatTiltDirection({ directionRadians }),
+    absoluteDirection: currentVector ? formatTiltDirection(absoluteDirectionRadians) : "Unavailable",
+    relativeDirection: currentVector && baselineFrame ? formatTiltDirection(relativeDirectionRadians) : "Unavailable",
     readingStatus: assessment ? getTowerSeverity(assessment, true) : STATION_STATUS.UNAVAILABLE,
     status: getTowerSeverity(liveAssessment, Boolean(station.online && live))
   });

@@ -135,6 +135,7 @@ export const MeasurementPeriods = (() => {
       orientation,
       currentVector,
       baselineVector: frame?.vertical ?? null,
+      baselineFrame: frame,
       baselineStatus,
       referenceKey: baseline ? JSON.stringify([
         scope, reference ? MonitoringSettings.referenceStart(reference) : selectedBaseline.effectiveFrom ?? null,

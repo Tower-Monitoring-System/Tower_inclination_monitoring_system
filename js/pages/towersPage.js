@@ -2,9 +2,9 @@ import { MONITORING_DATE_TIME, monitoringRange } from "../logic/monitoringTime.j
 import { HistoryRangeLoader } from "../services/historyRangeLoader.js";
 import { createAlertConfiguration } from "../core/settingsDefaults.js?v=20261220.12";
 import { TowerTrendChart } from "../components/TowerTrendChart.js?v=20261220.20";
-import { TowerVectorChart } from "../components/TowerVectorChart.js?v=20261220.22";
+import { TowerVectorChart } from "../components/TowerVectorChart.js?v=20261220.23";
 import { GravityTilt } from "../logic/gravityTilt.js?v=20261220.12";
-import { MeasurementPeriods } from "../logic/historyPeriods.js?v=20261220.12";
+import { MeasurementPeriods } from "../logic/historyPeriods.js?v=20261220.23";
 import { TOWERS_CONFIG } from "../core/config.js?v=20261220.12";
 import {
   createTowerViewModel,
@@ -13,7 +13,7 @@ import {
   mergeTowerReadings,
   normalizeTowerReading,
   shiftLocalDate
-} from "../logic/towerMonitoringProcessor.js?v=20261220.12";
+} from "../logic/towerMonitoringProcessor.js?v=20261220.23";
 
 const STATUS_LABELS = Object.freeze({
   normal: "Stable",
@@ -117,6 +117,7 @@ export class TowersPage {
       vectorZ: byId("towerVectorZ"),
       vectorResultant: byId("towerVectorResultant"),
       direction: byId("towerDirection"),
+      absoluteDirection: byId("towerAbsoluteDirection"),
       angle: byId("towerAngle"),
       absoluteTilt: byId("towerAbsoluteTilt"),
       assessment: byId("towerTiltAssessment"),
@@ -592,7 +593,8 @@ export class TowersPage {
     this.elements.vectorY.textContent = latest ? `${latest.y.toFixed(2)}°` : "—";
     this.elements.vectorZ.textContent = formatAngle(viewModel?.structuralTiltDegrees);
     this.elements.vectorResultant.textContent = formatAngle(viewModel?.relativeTiltDegrees);
-    this.elements.direction.textContent = viewModel?.direction || "No direction";
+    this.elements.direction.textContent = `Relative: ${viewModel?.relativeDirection ?? "Unavailable"}`;
+    this.elements.absoluteDirection.textContent = `Absolute: ${viewModel?.absoluteDirection ?? "Unavailable"}`;
     this.elements.angle.textContent = formatAngle(viewModel?.relativeTiltDegrees);
     const showAbsolute = Number.isFinite(viewModel?.absoluteTiltDegrees);
     this.elements.absoluteTilt.hidden = !showAbsolute;

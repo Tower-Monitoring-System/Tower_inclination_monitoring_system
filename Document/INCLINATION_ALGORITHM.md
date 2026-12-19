@@ -16,8 +16,10 @@ Giá trị tuyệt đối của cos giữ đúng độ lớn hình chiếu trên
 
 - Góc tuyệt đối đo từ Z+ của Node. Công thức là `atan2(hypot(gx, gy), gz) × 180/π`.
 - Góc tương đối đo từ vector baseline `g0`. Công thức là `atan2(norm(g0 × g), g0 · g) × 180/π`. Cả hai góc nằm trong khoảng 0–180°.
-- Hướng nghiêng nằm trong mặt phẳng vuông góc với `g0`. Trục X của mặt phẳng theo hình chiếu của Node +X. Khi +X trùng hoặc đối diện baseline, trục X được suy ra từ Node +Y. Trục Y hoàn tất hệ trục thuận tay phải. Hướng được tính bằng `atan2(projectionY, projectionX)`. Các vector đồng phương có hướng không xác định.
-- Hai thành phần cảnh báo bằng góc tương đối nhân với các thành phần chuẩn hóa của hình chiếu. X trong cấu hình cảnh báo vẫn gắn với Roll, tức phương +Y của biểu đồ khi baseline thẳng đứng. Y trong cấu hình vẫn gắn với Pitch, tức phương +X. Biểu đồ 3D vẽ vector đo và vector baseline đã xác nhận trong cùng hệ trục của Node. Hướng địa lý cần một tham chiếu độc lập.
+- **Absolute Tilt Direction** lấy `atan2(gy, gx)` trong mặt phẳng XY của Node. Hướng không xác định khi vector đo song song với trục Z, kể cả khi góc tuyệt đối bằng 180°.
+- **Relative Tilt Direction** nằm trong mặt phẳng vuông góc với baseline `g0`. Trục X của mặt phẳng theo hình chiếu của Node +X. Khi +X trùng hoặc đối diện baseline, trục X được suy ra từ Node +Y. Trục Y hoàn tất hệ trục thuận tay phải. Hướng được tính bằng `atan2(projectionY, projectionX)`. Hai vector cùng phương hoặc ngược phương đều có hướng tương đối không xác định. Khi thiếu baseline hợp lệ, hướng tương đối ở trạng thái **Unavailable**.
+- Bảng hướng hiển thị cả hai giá trị cho cùng vector được chọn, kể cả vector từ cửa sổ lịch sử. Biểu đồ 3D vẽ vector đo và baseline trong hệ trục Node. Với baseline hợp lệ, mũi tên hướng tương đối được biểu diễn bằng tổ hợp hai trục tiếp tuyến của baseline trong tọa độ Node. Khi thiếu baseline, mũi tên hướng tuyệt đối nằm trong mặt phẳng XY của Node. Hướng không xác định được hiển thị là **No direction** và mũi tên tương ứng được bỏ qua. Hướng địa lý cần một tham chiếu độc lập.
+- Hai thành phần cảnh báo bằng góc tương đối nhân với các thành phần chuẩn hóa của hình chiếu. X trong cấu hình cảnh báo vẫn gắn với Roll, tức phương +Y của biểu đồ khi baseline thẳng đứng. Y trong cấu hình vẫn gắn với Pitch, tức phương +X.
 
 Mô-đun [gravityTilt.js](../js/logic/gravityTilt.js) dùng chung cho website và Google Apps Script V8. Chạy `node scripts/build.cjs` để cập nhật khối sinh tự động trong [Code.gs](../google-apps-script/Code.gs). Kiểm tra tính đồng bộ bằng `node scripts/build.cjs --check`. Góc chỉ được làm tròn khi hiển thị hoặc tạo email.
 
@@ -52,7 +54,7 @@ Master ghi theo giờ Việt Nam. Các mẫu quá 90 phút vẫn có thể truy 
 
 ## Lỗi và khôi phục lịch sử baseline
 
-Dashboard phân biệt các trạng thái **Baseline not set**, **Baseline not yet effective**, **Baseline date unavailable**, **Measurement metadata incompatible**, **Baseline sync unavailable** và **Baseline configuration error**. Khi X/Y hợp lệ và hệ tọa độ đã xác minh, biểu đồ vẫn vẽ vector đo và Absolute Tilt. Vector tham chiếu, hướng theo baseline và Physical Tilt xuất hiện khi mẫu có baseline phù hợp.
+Dashboard phân biệt các trạng thái **Baseline not set**, **Baseline not yet effective**, **Baseline date unavailable**, **Measurement metadata incompatible**, **Baseline sync unavailable** và **Baseline configuration error**. Khi X/Y hợp lệ và hệ tọa độ đã xác minh, biểu đồ hiển thị vector đo, Absolute Tilt và hướng tuyệt đối nếu xác định được. Vector tham chiếu, hướng theo baseline và Physical Tilt dùng baseline phù hợp với thời điểm của mẫu.
 
 Mỗi lần lưu baseline mới ghi Tower ID, thời điểm hiệu lực, quy ước X/Y đã xác minh và thông tin kỳ đo đang áp dụng. Với Tower đang dùng cấu hình legacy đã xác nhận và chưa có kỳ trong danh mục, bản ghi giữ quy ước đã xác minh cùng phạm vi legacy. Baseline có mốc hiệu lực hợp lệ vẫn dùng cho mẫu cũ hơn 90 phút. Các bản ghi cũ thiếu thông tin quy ước chỉ được dùng khi nguồn cấu hình đã xác minh cung cấp quy ước của chính mẫu đó.
 

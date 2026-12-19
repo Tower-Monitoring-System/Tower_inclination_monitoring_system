@@ -281,8 +281,12 @@ async function assertStableTowerCharts(page) {
     assert.match(await page.locator('#towerAbsoluteTilt').textContent(), /Absolute 5.00°/);
     assert.ok(await page.locator('#towerAbsoluteTilt').isVisible());
     assert.equal(await page.locator('#towerResultant').textContent(), '—');
-    await page.waitForFunction(() => window.orientationLabels.some(label => label.startsWith('From +Z ')));
+    assert.equal(await page.locator('#towerDirection').textContent(), 'Relative: Unavailable');
+    assert.equal(await page.locator('#towerAbsoluteDirection').textContent(), 'Absolute: Toward +X / −Y');
+    await page.waitForFunction(() => window.orientationLabels.includes('Absolute direction')
+      && window.orientationLabels.some(label => label.startsWith('From +Z ')));
     assert.ok(!await page.evaluate(() => window.orientationLabels.includes('Initial reference')));
+    assert.ok(!await page.evaluate(() => window.orientationLabels.includes('Relative direction')));
     assert.equal(await page.locator('#towerBaselineLegend').isVisible(), false);
     assert.equal(await page.locator('#towerSelectedStatus').textContent(), 'Baseline not set');
     assert.equal(await page.locator('#towerTiltAssessment').textContent(), 'Baseline not set');
@@ -552,13 +556,15 @@ async function assertStableTowerCharts(page) {
       assert.equal(await page.locator('#towerVectorY').textContent(), pitch);
       assert.equal(await page.locator('#towerVectorZ').textContent(), z);
       assert.equal(await page.locator('#towerVectorResultant').textContent(), '0.01°');
-      assert.equal(await page.locator('#towerDirection').textContent(), 'Toward +X / +Y');
+      assert.equal(await page.locator('#towerDirection').textContent(), 'Relative: Toward +X / −Y');
+      assert.equal(await page.locator('#towerAbsoluteDirection').textContent(), 'Absolute: Toward +X / +Y');
       assert.equal(await page.locator('#towerSelectedStatus').textContent(), 'Stable');
       assert.equal(await page.locator('#towerTiltAssessment').textContent(), 'Stable');
       assert.equal(await page.locator('#towerLiveNote').textContent(), 'No recent data');
       assert.equal(await page.locator('#towerLiveNote').isVisible(), true);
       assert.match(await page.locator('#towerLastReading').textContent(), /3-sample window/);
-      await page.waitForFunction(() => window.orientationLabels.includes('Avg tilt 0.01°'));
+      await page.waitForFunction(() => window.orientationLabels.includes('Avg tilt 0.01°')
+        && window.orientationLabels.includes('Relative direction'));
       if (screenshots) {
         await page.setViewportSize({ width: 1440, height: 1080 });
         await page.evaluate(() => {

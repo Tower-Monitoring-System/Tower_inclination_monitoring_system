@@ -51,7 +51,8 @@ test("Figure 11 and the 66-hour means use actual TWR-01 workbook rows", async ()
     assert.equal(view.visibleReadings.length, 24);
     const first = view.visibleReadings[0];
     assert.notEqual(first.x, run.find(row => row.timestamp === first.timestamp).x, "window spans midnight");
-    assert.equal(view.direction, "Toward +X / +Y");
+    assert.equal(view.absoluteDirection, "Toward +X / +Y");
+    assert.equal(view.relativeDirection, "Toward +X / −Y");
     assert.equal(view.status, "offline");
     assert.deepEqual(view.currentVector, GravityTilt.gravity(view.latest));
   }

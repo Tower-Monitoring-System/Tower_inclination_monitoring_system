@@ -58,6 +58,41 @@ test("firmware conventions, baseline changes and unknown Z have distinct measure
   assert.equal(MeasurementPeriods.evaluate(reading(9), noAxes, now, towerId).orientation, null);
 });
 
+test("absolute and relative directions keep separate frames across baseline states", async () => {
+  const { createTowerViewModel, GravityTilt } = await getModules();
+  const raw = { ...period, aggregation: "raw", effectiveThrough: null };
+  const baseline = { x: 30, y: 0 };
+  const view = (x, reference) => createTowerViewModel(station, [reading(10, { x, y: 0 })], {
+    now, configuration: { measurementPeriods: [{ ...raw, baseline: reference }], inclination: GravityTilt.defaults }
+  });
+
+  const tilted = view(20, baseline);
+  assert.equal(tilted.absoluteDirection, "Toward +Y");
+  assert.equal(tilted.relativeDirection, "Toward −Y");
+  const tangent = tilted.relativeDirectionInNode;
+  assert.ok(Math.abs(tangent.y + Math.sqrt(3) / 2) < 1e-12);
+  assert.ok(Math.abs(tangent.z - 0.5) < 1e-12);
+  assert.ok(Math.abs(tangent.x) < 1e-12);
+
+  const upright = view(0, baseline);
+  assert.equal(upright.absoluteDirection, "No direction");
+  assert.equal(upright.relativeDirection, "Toward −Y");
+  for (const x of [30, -150]) {
+    const collinear = view(x, baseline);
+    assert.equal(collinear.relativeDirection, "No direction");
+    assert.equal(collinear.relativeDirectionRadians, null);
+    assert.equal(collinear.relativeDirectionInNode, null);
+    assert.match(collinear.absoluteDirection, /^Toward /);
+  }
+  const withoutBaseline = view(20, null);
+  assert.equal(withoutBaseline.absoluteDirection, tilted.absoluteDirection);
+  assert.equal(withoutBaseline.absoluteTiltDegrees, tilted.absoluteTiltDegrees);
+  assert.equal(withoutBaseline.relativeDirection, "Unavailable");
+  assert.equal(withoutBaseline.relativeDirectionRadians, null);
+  assert.equal(withoutBaseline.relativeTiltDegrees, null);
+  assert.equal(view(180, null).absoluteDirection, "No direction");
+});
+
 test("archived windows are chronological and independent of missing Z, gaps and the live path", async () => {
   const { MeasurementPeriods } = await getModules();
   const first = reading(0, { x: 0.1, z: null });
@@ -92,7 +127,8 @@ test("browser and Apps Script agree; an archived alarm does not continue into a 
   const context = { data, config, now, towerId };
   const server = JSON.parse(vm.runInNewContext(readScript() +
     "\nJSON.stringify(MeasurementPeriods.evaluate(data.at(-1), config, now, towerId));", context));
-  assert.deepEqual(server, MeasurementPeriods.evaluate(data.at(-1), config, now, towerId));
+  const browser = MeasurementPeriods.evaluate(data.at(-1), config, now, towerId);
+  assert.deepEqual(server, JSON.parse(JSON.stringify(browser)));
 });
 
 test("all instrumented workbook towers are readable in Day, Month and Custom", async () => {

@@ -17,6 +17,7 @@ const VIEW = Object.freeze({
   groundDepth: 0.44,
   verticalScale: 1.55,
   negativeZLength: 0.18,
+  directionGuideLength: 0.74,
   maximumTowerToGridScale: 1.65,
   defaultZoom: 1.4,
   minimumZoom: 0.7,
@@ -38,7 +39,8 @@ const AXES = [
 
 function viewModelSignature(viewModel) {
   return JSON.stringify([viewModel?.station?.id, viewModel?.latest?.timestamp, viewModel?.currentVector,
-    viewModel?.baselineVector, viewModel?.relativeTiltDegrees, viewModel?.directionRadians,
+    viewModel?.baselineVector, viewModel?.relativeTiltDegrees,
+    viewModel?.absoluteDirectionRadians, viewModel?.relativeDirectionInNode,
     viewModel?.latest?.averageSampleCount, viewModel?.readingStatus]);
 }
 
@@ -181,10 +183,11 @@ export class TowerVectorChart {
     const orientation = Number.isFinite(relative) ? `Physical tilt ${relative.toFixed(2)} degrees.`
       : Number.isFinite(absolute) ? `Absolute tilt from +Z ${absolute.toFixed(2)} degrees.`
       : "Orientation unavailable.";
+    const direction = `Absolute direction in Node axes: ${this.viewModel?.absoluteDirection ?? "Unavailable"}. Relative direction in baseline axes: ${this.viewModel?.relativeDirection ?? "Unavailable"}.`;
     const zoom = Math.round(this.zoomLevel * 100);
     this.canvas.setAttribute(
       "aria-label",
-      `Interactive three-axis orientation for the selected ${this.period} period. ${orientation} View ${angle} degrees around Z. Zoom ${zoom} percent.`
+      `Interactive three-axis orientation for the selected ${this.period} period. ${orientation} ${direction} View ${angle} degrees around Z. Zoom ${zoom} percent.`
     );
   }
 
@@ -329,10 +332,16 @@ export class TowerVectorChart {
   }
 
   drawScene(context, width, height) {
-    const { currentVector, baselineVector, absoluteTiltDegrees, relativeTiltDegrees, directionRadians, readingStatus } = this.viewModel;
+    const { currentVector, baselineVector, absoluteDirectionRadians, relativeDirectionInNode, readingStatus } = this.viewModel;
     const actual = visualVector(currentVector);
     const baseline = baselineVector && visualVector(baselineVector);
-    const { origin, project, projectGround } = this.fitScene(width, height, actual, baseline);
+    const guideLength = VIEW.directionGuideLength;
+    const relativeGuide = relativeDirectionInNode && {
+      x: relativeDirectionInNode.x * guideLength,
+      y: relativeDirectionInNode.y * guideLength,
+      z: relativeDirectionInNode.z * guideLength
+    };
+    const { origin, project, projectGround } = this.fitScene(width, height, actual, baseline, relativeGuide);
 
     this.drawGroundGrid(context, projectGround);
     this.drawCompass(context, projectGround);
@@ -343,11 +352,18 @@ export class TowerVectorChart {
     const actualEnd = project(actual);
     if (baseline) this.drawBaseline(context, origin, project(baseline), actualEnd, width);
 
-    const groundEnd = project({ x: actual.x, y: actual.y });
     const vectorColor = statusColor(readingStatus);
-    const displayedTilt = relativeTiltDegrees ?? absoluteTiltDegrees;
-    if (Number.isFinite(directionRadians) && displayedTilt >= 0.05 && displayedTilt <= 179.95) {
-      this.drawDirectionGuide(context, origin, projectGround, directionRadians, vectorColor, width);
+    if (relativeGuide) {
+      this.drawDirectionGuide(context, origin, project(relativeGuide), "Relative direction", vectorColor, width, height);
+    } else if (!baseline && Number.isFinite(absoluteDirectionRadians)) {
+      const directionEnd = projectGround({
+        x: Math.cos(absoluteDirectionRadians) * guideLength,
+        y: Math.sin(absoluteDirectionRadians) * guideLength
+      });
+      this.drawDirectionGuide(context, origin, directionEnd, "Absolute direction", vectorColor, width, height);
+    }
+    if (Number.isFinite(absoluteDirectionRadians)) {
+      const groundEnd = project({ x: actual.x, y: actual.y });
       this.drawProjection(context, origin, groundEnd, actualEnd, vectorColor);
     }
     this.drawTowerVector(context, origin, actualEnd, vectorColor);
@@ -364,14 +380,14 @@ export class TowerVectorChart {
     context.restore();
   }
 
-  fitScene(width, height, actual, baseline) {
+  fitScene(width, height, actual, baseline, relativeGuide) {
     // Orbit bounds keep scale and origin fixed as the user rotates the view.
     const groundExtent = Math.SQRT2;
     const gridDepth = groundExtent * VIEW.groundDepth;
     let towerTop = VIEW.verticalScale;
     let towerBottom = VIEW.negativeZLength * VIEW.verticalScale;
     let towerRadius = 0;
-    for (const vector of baseline ? [actual, baseline] : [actual]) {
+    for (const vector of [actual, baseline, relativeGuide].filter(Boolean)) {
       const center = -vector.z * VIEW.verticalScale;
       const horizontal = Math.hypot(vector.x, vector.y);
       const depth = horizontal * VIEW.groundDepth;
@@ -521,11 +537,7 @@ export class TowerVectorChart {
     context.restore();
   }
 
-  drawDirectionGuide(context, origin, project, directionAzimuth, color, width) {
-    const directionEnd = project({
-      x: Math.cos(directionAzimuth) * 0.74,
-      y: Math.sin(directionAzimuth) * 0.74
-    });
+  drawDirectionGuide(context, origin, directionEnd, label, color, width, height) {
     const angle = Math.atan2(directionEnd.y - origin.y, directionEnd.x - origin.x);
     context.save();
     context.strokeStyle = `${color}9c`;
@@ -545,10 +557,11 @@ export class TowerVectorChart {
     context.fill();
     context.font = '700 9px Inter, "Segoe UI", sans-serif';
     context.textAlign = "left";
-    const label = "Tilt direction";
     const labelWidth = context.measureText(label).width;
     const preferredX = directionEnd.x >= origin.x ? directionEnd.x + 7 : directionEnd.x - labelWidth - 7;
-    context.fillText(label, clamp(preferredX, 4, Math.max(4, width - labelWidth - 4)), directionEnd.y - 5);
+    const labelY = directionEnd.y >= origin.y && directionEnd.y + 13 < height - 4
+      ? directionEnd.y + 13 : Math.max(12, directionEnd.y - 7);
+    context.fillText(label, clamp(preferredX, 4, Math.max(4, width - labelWidth - 4)), labelY);
     context.restore();
   }
 
