@@ -8,11 +8,11 @@
   <title>Tower Monitoring | Tower Inclination Monitoring System</title>
   <link rel="icon" href="./assets/favicon.svg" type="image/svg+xml" />
   <link rel="stylesheet" href="./css/global.css?v=20260823.2" />
-  <link rel="stylesheet" href="./css/components.css?v=20260901.2" />
+  <link rel="stylesheet" href="./css/components.css?v=20261220.15" />
   <link rel="stylesheet" href="./css/dashboard.css?v=20260901.1" />
-  <link rel="stylesheet" href="./css/list.css?v=20260824.6" />
-  <link rel="stylesheet" href="./css/alerts.css?v=20261220.14" />
-  <link rel="stylesheet" href="./css/towers.css?v=20261220.3" />
+  <link rel="stylesheet" href="./css/list.css?v=20261220.15" />
+  <link rel="stylesheet" href="./css/alerts.css?v=20261220.15" />
+  <link rel="stylesheet" href="./css/towers.css?v=20261220.15" />
   <link rel="stylesheet" href="./css/settings.css?v=20261220.10" />
 </head>
 <body class="dashboard-loading" data-page="dashboard">
@@ -58,8 +58,12 @@
       <path d="m9 18 6-6-6-6"></path>
     </symbol>
     <symbol id="icon-refresh" viewBox="0 0 24 24">
-      <path d="M20 6v5h-5M4 18v-5h5"></path>
-      <path d="M18.5 9A7 7 0 0 0 6.2 6.2L4 8m16 8-2.2 1.8A7 7 0 0 1 5.5 15"></path>
+      <path d="M5.8 7.35a7.75 7.75 0 0 1 13.95 4.65m-2.5-2.5 2.5 2.5 2.5-2.5"></path>
+      <path d="M18.2 16.65a7.75 7.75 0 0 1-13.95-4.65m-2.5 2.5 2.5-2.5 2.5 2.5"></path>
+    </symbol>
+    <symbol id="icon-spinner" viewBox="0 0 24 24">
+      <circle cx="12" cy="12" r="8.25" opacity=".24"></circle>
+      <path d="M12 3.75a8.25 8.25 0 0 1 6.6 13.2"></path>
     </symbol>
     <symbol id="icon-calendar" viewBox="0 0 24 24">
       <rect x="3" y="5" width="18" height="16" rx="2"></rect>
@@ -282,7 +286,10 @@
               </div>
 
               <button class="secondary-button tower-refresh-button" id="towerRefreshButton" type="button">
-                <svg aria-hidden="true"><use href="#icon-refresh"></use></svg>
+                <svg class="request-icon" viewBox="0 0 24 24" aria-hidden="true">
+                  <use href="#icon-refresh"></use>
+                  <use href="#icon-spinner"></use>
+                </svg>
                 <span>Refresh</span>
               </button>
             </section>
@@ -390,7 +397,10 @@
 
               <div class="list-actions">
                 <button class="secondary-button" id="listRefreshButton" type="button">
-                  <svg aria-hidden="true"><use href="#icon-refresh"></use></svg>
+                  <svg class="request-icon" viewBox="0 0 24 24" aria-hidden="true">
+                  <use href="#icon-refresh"></use>
+                  <use href="#icon-spinner"></use>
+                </svg>
                   <span>Refresh</span>
                 </button>
                 <button class="secondary-button" id="listExportButton" type="button" disabled>
@@ -513,7 +523,10 @@
               </label>
 
               <button class="secondary-button alerts-refresh-button" id="alertsRefreshButton" type="button">
-                <svg aria-hidden="true"><use href="#icon-refresh"></use></svg>
+                <svg class="request-icon" viewBox="0 0 24 24" aria-hidden="true">
+                  <use href="#icon-refresh"></use>
+                  <use href="#icon-spinner"></use>
+                </svg>
                 <span>Refresh</span>
               </button>
             </div>
@@ -660,7 +673,11 @@
 
               <div class="settings-calibration-actions">
                 <button class="secondary-button" id="settingsReadValues" type="button" disabled>
-                  <svg aria-hidden="true"><use href="#icon-refresh"></use></svg><span>Read current values</span>
+                  <svg class="request-icon" viewBox="0 0 24 24" aria-hidden="true">
+                  <use href="#icon-refresh"></use>
+                  <use href="#icon-spinner"></use>
+                </svg>
+                <span>Read current values</span>
                 </button>
                 <button class="secondary-button" id="reloadMonitoringSettings" type="button" disabled>Reload settings</button>
                 <button class="primary-button" id="saveMonitoringSettings" type="button" disabled>Save</button>

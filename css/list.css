@@ -186,10 +186,6 @@
   white-space: nowrap;
 }
 
-.list-actions .secondary-button.is-loading svg {
-  animation: spin 750ms linear infinite;
-}
-
 .list-error-banner {
   display: grid;
   grid-template-columns: 28px minmax(0, 1fr) auto;

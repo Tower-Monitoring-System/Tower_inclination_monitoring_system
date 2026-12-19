@@ -222,6 +222,29 @@
   stroke-width: 1.8;
 }
 
+.request-icon {
+  flex: none;
+}
+
+.request-icon use[href="#icon-spinner"],
+.secondary-button:is(.is-loading, [aria-busy="true"]) .request-icon use[href="#icon-refresh"] {
+  display: none;
+}
+
+.secondary-button:is(.is-loading, [aria-busy="true"]) .request-icon use[href="#icon-spinner"] {
+  display: inline;
+  stroke-width: 2.2;
+  transform-box: view-box;
+  transform-origin: center;
+  animation: spin 800ms linear infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .secondary-button:is(.is-loading, [aria-busy="true"]) .request-icon use[href="#icon-spinner"] {
+    animation: none;
+  }
+}
+
 .primary-button {
   border: 1px solid var(--primary);
   color: #fff;

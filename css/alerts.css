@@ -477,10 +477,6 @@
   white-space: nowrap;
 }
 
-.alerts-refresh-button.is-loading svg {
-  animation: spin 750ms linear infinite;
-}
-
 .alerts-error-banner {
   display: grid;
   grid-template-columns: 28px minmax(0, 1fr) auto;

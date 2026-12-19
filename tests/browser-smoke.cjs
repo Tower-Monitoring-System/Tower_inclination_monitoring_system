@@ -263,6 +263,12 @@ const initialRows = [
     assert.equal(await latestSample.textContent(), '');
     assert.equal(await latestSample.isVisible(), false);
     const read = settings.locator('#settingsReadValues');
+    const idleIcon = read.locator('use[href="#icon-refresh"]');
+    const spinner = read.locator('use[href="#icon-spinner"]');
+    const isDisplayed = icon => icon.evaluate(element => getComputedStyle(element).display !== 'none');
+    assert.equal(await isDisplayed(idleIcon), true);
+    assert.equal(await isDisplayed(spinner), false);
+    if (screenshots) await read.screenshot({ path: path.join(screenshots, 'request-icon-idle.png') });
     let finishReferenceRead;
     releaseReferenceRead = new Promise(resolve => { finishReferenceRead = resolve; });
     const callsBeforeRead = calls.length;
@@ -270,11 +276,33 @@ const initialRows = [
     assert.equal(await read.isDisabled(), true);
     assert.equal(await read.getAttribute('aria-busy'), 'true');
     assert.match(await latestSample.textContent(), /Reading the latest absolute angles for TWR-01/);
+    assert.equal(await isDisplayed(idleIcon), false);
+    const frames = await spinner.evaluate(element => {
+      const animation = element.getAnimations()[0];
+      animation.pause();
+      const frames = [0, 200, 400, 600].map(time => {
+        animation.currentTime = time;
+        const matrix = element.getCTM();
+        const center = new DOMPoint(12, 12).matrixTransform(matrix);
+        return { x: center.x, y: center.y, angle: Math.atan2(matrix.b, matrix.a) };
+      });
+      animation.play();
+      return frames;
+    });
+    assert.ok(frames.every(frame => Math.hypot(frame.x - frames[0].x, frame.y - frames[0].y) < 0.01));
+    assert.ok(Math.abs(frames[1].angle - Math.PI / 2) < 0.01);
+    if (screenshots) await read.screenshot({ path: path.join(screenshots, 'request-icon-loading.png') });
+    await page.emulateMedia({ reducedMotion: 'reduce' });
+    assert.equal(await spinner.evaluate(element => getComputedStyle(element).animationName), 'none');
+    assert.equal(await isDisplayed(spinner), true);
+    await page.emulateMedia({ reducedMotion: 'no-preference' });
     finishReferenceRead();
     releaseReferenceRead = null;
     await page.waitForFunction(() => document.querySelector('#settingsCurrentValues').textContent.includes('Sample read'));
     assert.match(await latestSample.textContent(), /TWR-01.*10:08:40 \(UTC\+7\)/);
     assert.equal(await read.getAttribute('aria-busy'), 'false');
+    assert.equal(await isDisplayed(idleIcon), true);
+    assert.equal(await isDisplayed(spinner), false);
     assert.ok(calls.length > callsBeforeRead);
     assert.equal(settingsWrites.length, 0);
     const save = settings.getByRole('button', { name: 'Save', exact: true });
