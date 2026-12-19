@@ -16,6 +16,8 @@ const VIEW = Object.freeze({
   dragRange: 180,
   groundDepth: 0.44,
   verticalScale: 1.55,
+  negativeZLength: 0.18,
+  maximumTowerToGridScale: 1.65,
   defaultZoom: 1.4,
   minimumZoom: 0.7,
   maximumZoom: 1.5,
@@ -30,7 +32,7 @@ const AXES = [
   [{ x: -1.12 }, COLORS.x, "−X"],
   [{ y: 1.12 }, COLORS.y, "+Y"],
   [{ y: -1.12 }, COLORS.y, "−Y"],
-  [{ z: -0.18 }, COLORS.ideal, "−Z"],
+  [{ z: -VIEW.negativeZLength }, COLORS.ideal, "−Z"],
   [{ z: 1 }, COLORS.ideal, "+Z"]
 ];
 
@@ -330,12 +332,13 @@ export class TowerVectorChart {
     const { currentVector, baselineVector, absoluteTiltDegrees, relativeTiltDegrees, directionRadians, readingStatus } = this.viewModel;
     const actual = visualVector(currentVector);
     const baseline = baselineVector && visualVector(baselineVector);
-    const { origin, project } = this.fitScene(width, height, actual, baseline);
+    const { origin, project, projectGround } = this.fitScene(width, height, actual, baseline);
 
-    this.drawGroundGrid(context, project);
-    this.drawCompass(context, project);
+    this.drawGroundGrid(context, projectGround);
+    this.drawCompass(context, projectGround);
     for (const [endpoint, color, label] of AXES) {
-      this.drawAxis(context, origin, project(endpoint), color, label);
+      const end = endpoint.z === undefined ? projectGround(endpoint) : project(endpoint);
+      this.drawAxis(context, origin, end, color, label);
     }
     const actualEnd = project(actual);
     if (baseline) this.drawBaseline(context, origin, project(baseline), actualEnd, width);
@@ -344,7 +347,7 @@ export class TowerVectorChart {
     const vectorColor = statusColor(readingStatus);
     const displayedTilt = relativeTiltDegrees ?? absoluteTiltDegrees;
     if (Number.isFinite(directionRadians) && displayedTilt >= 0.05 && displayedTilt <= 179.95) {
-      this.drawDirectionGuide(context, origin, project, directionRadians, vectorColor, width);
+      this.drawDirectionGuide(context, origin, projectGround, directionRadians, vectorColor, width);
       this.drawProjection(context, origin, groundEnd, actualEnd, vectorColor);
     }
     this.drawTowerVector(context, origin, actualEnd, vectorColor);
@@ -362,25 +365,45 @@ export class TowerVectorChart {
   }
 
   fitScene(width, height, actual, baseline) {
-    // The grid's diagonal and each vector's orbit give bounds for every azimuth.
-    // Use that shared frame so dragging only rotates the scene.
+    // Orbit bounds keep scale and origin fixed as the user rotates the view.
     const groundExtent = Math.SQRT2;
     const gridDepth = groundExtent * VIEW.groundDepth;
-    let top = -VIEW.verticalScale;
-    let bottom = gridDepth;
+    let towerTop = VIEW.verticalScale;
+    let towerBottom = VIEW.negativeZLength * VIEW.verticalScale;
+    let towerRadius = 0;
     for (const vector of baseline ? [actual, baseline] : [actual]) {
       const center = -vector.z * VIEW.verticalScale;
-      const radius = Math.hypot(vector.x, vector.y) * VIEW.groundDepth;
-      top = Math.min(top, center - radius);
-      bottom = Math.max(bottom, center + radius);
+      const horizontal = Math.hypot(vector.x, vector.y);
+      const depth = horizontal * VIEW.groundDepth;
+      towerTop = Math.max(towerTop, depth - center);
+      towerBottom = Math.max(towerBottom, depth + center);
+      towerRadius = Math.max(towerRadius, horizontal);
     }
 
-    const insetX = Math.min(28, width / 4);
-    const insetY = Math.min(24, height / 4);
-    const fit = Math.min((width - insetX * 2) / (groundExtent * 2), (height - insetY * 2) / (bottom - top));
-    const scale = fit * (this.zoomLevel / VIEW.maximumZoom);
-    const origin = { x: width / 2, y: (height - (top + bottom) * scale) / 2 };
-    return { origin, project: this.createProjector(origin, scale, VIEW.verticalScale * scale) };
+    const halfWidth = width / 2 - Math.min(28, width / 4);
+    const plotHeight = height - 2 * Math.min(24, height / 4);
+    const gridFit = Math.min(
+      halfWidth / groundExtent,
+      plotHeight / (Math.max(towerTop, gridDepth) + Math.max(towerBottom, gridDepth))
+    );
+    const gridHalfHeight = gridFit * gridDepth;
+    // The reference grid can represent a smaller footprint so the tower can use the available height.
+    const towerFit = Math.min(
+      gridFit * VIEW.maximumTowerToGridScale,
+      halfWidth / towerRadius,
+      plotHeight / (towerTop + towerBottom),
+      (plotHeight - gridHalfHeight) / Math.max(towerTop, towerBottom)
+    );
+    const zoom = this.zoomLevel / VIEW.maximumZoom;
+    const top = Math.max(towerTop * towerFit, gridHalfHeight);
+    const bottom = Math.max(towerBottom * towerFit, gridHalfHeight);
+    const origin = { x: width / 2, y: (height + (top - bottom) * zoom) / 2 };
+    const towerScale = towerFit * zoom;
+    return {
+      origin,
+      project: this.createProjector(origin, towerScale, VIEW.verticalScale * towerScale),
+      projectGround: this.createProjector(origin, gridFit * zoom, 0)
+    };
   }
 
   createProjector(origin, groundScale, verticalScale) {

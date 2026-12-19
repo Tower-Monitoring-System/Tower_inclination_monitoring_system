@@ -176,9 +176,9 @@ test("stale timeline preserves the last measurement and explains the same expiry
 test("orientation keeps its pivot and scale through a full rotation and visibly enlarges at maximum zoom", async () => {
   const { TowerVectorChart } = await import("../js/components/TowerVectorChart.js");
   const chart = Object.create(TowerVectorChart.prototype);
-  const gridAndAxes = [
+  const groundPoints = [
     { x: 1, y: 1 }, { x: -1, y: 1 }, { x: 1, y: -1 }, { x: -1, y: -1 },
-    { x: 1.12 }, { x: -1.12 }, { y: 1.12 }, { y: -1.12 }, { z: -0.18 }, { z: 1 }
+    { x: 1.12 }, { x: -1.12 }, { y: 1.12 }, { y: -1.12 }
   ];
   for (const [width, height] of [[220, 360], [344, 420], [600, 300]]) {
     for (const actual of [{ x: 0.08, y: 0, z: 0.9968 }, { x: 0.71, y: 0.7, z: -0.08 }, { x: 0, y: 0, z: -1 }]) {
@@ -190,13 +190,19 @@ test("orientation keeps its pivot and scale through a full rotation and visibly 
       const zoomed = chart.fitScene(width, height, actual, baseline);
       const axisLength = scene => scene.origin.y - scene.project({ z: 1 }).y;
       assert.ok(axisLength(zoomed) >= axisLength(normal) * 1.49);
+      if (width === 344 && actual.z > 0.9) {
+        assert.ok(axisLength(zoomed) >= height * 0.6, 'upright tower uses the open vertical area at maximum zoom');
+      }
       for (let azimuth = 0; azimuth < 360; azimuth += 5) {
         chart.viewAzimuthDegrees = azimuth;
         const rotated = chart.fitScene(width, height, actual, baseline);
         assert.deepEqual(rotated.origin, zoomed.origin);
         assert.equal(axisLength(rotated), axisLength(zoomed));
-        for (const point of [...gridAndAxes, actual, baseline]) {
-          const { x, y } = rotated.project(point);
+        const projected = [
+          ...groundPoints.map(rotated.projectGround),
+          ...[{ z: -0.18 }, { z: 1 }, actual, baseline].map(rotated.project)
+        ];
+        for (const { x, y } of projected) {
           assert.ok(x >= 27.99 && x <= width - 27.99);
           assert.ok(y >= 23.99 && y <= height - 23.99);
         }

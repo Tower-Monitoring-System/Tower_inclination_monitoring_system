@@ -330,6 +330,7 @@ async function assertStableTowerCharts(page) {
         alphaClear(0, 0, 3, height) && alphaClear(width - 3, 0, 3, height);
     }));
     if (screenshots) {
+      await vectorCanvas.blur();
       await page.locator('.vector-card').screenshot({ path: path.join(screenshots, 'tower-orientation-fitted.png') });
     }
     await vectorCanvas.press('Home');
