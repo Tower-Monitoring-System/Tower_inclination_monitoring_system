@@ -365,6 +365,12 @@ const DEFAULT_MEASUREMENT_PERIODS = [
 
 // BEGIN GENERATED MONITORING SETTINGS
 const MonitoringSettings = (() => {
+  const compatibleNode = Object.freeze({
+    firmware: "node-folded-pitch-spatial-tilt",
+    coordinateConvention: "roll-folded-pitch",
+    zConvention: "structural-tilt",
+    aggregation: "raw"
+  });
   const valid = (value, min, max) => Number.isFinite(value) && value >= min && value <= max;
 
   function baseline(value) {
@@ -433,8 +439,15 @@ const MonitoringSettings = (() => {
             (key[1] === "roll-principal-pitch" && Math.abs(edits.baseline.y) > 90)))) return null;
         const savedBinding = binding(change, towerId, key);
         if (!savedBinding) return null;
-        reference = { scope: change.scope, ...savedBinding };
-      } else if (["scope", "towerId", "coordinateConvention", "measurementPeriod"].some(field => Object.hasOwn(change, field))) {
+        if (Object.hasOwn(change, "automaticPeriod") &&
+            (change.automaticPeriod !== true || edits.baseline.z === undefined ||
+             savedBinding.measurementPeriod?.firmware !== compatibleNode.firmware ||
+             savedBinding.measurementPeriod?.effectiveFrom !== change.effectiveFrom ||
+             savedBinding.coordinateConvention !== compatibleNode.coordinateConvention)) return null;
+        reference = { scope: change.scope, ...savedBinding,
+          ...(change.automaticPeriod ? { automaticPeriod: true } : {}) };
+      } else if (["scope", "towerId", "coordinateConvention", "measurementPeriod", "automaticPeriod"]
+        .some(field => Object.hasOwn(change, field))) {
         return null;
       }
       previous = change.effectiveFrom;
@@ -474,8 +487,13 @@ const MonitoringSettings = (() => {
   }
 
   function writeChanges(input) {
-    if (!input || !Object.hasOwn(input, "period")) return changes(input);
-    if (Object.hasOwn(input, "baseline") || Object.hasOwn(input, "inclination")) return null;
+    if (!input || !Object.hasOwn(input, "period")) {
+      const edits = changes(input);
+      if (!input || !Object.hasOwn(input, "confirmCompatibleNode")) return edits;
+      return input.confirmCompatibleNode === true && edits?.baseline?.z !== undefined
+        ? { ...edits, confirmCompatibleNode: true } : null;
+    }
+    if (["baseline", "inclination", "confirmCompatibleNode"].some(field => Object.hasOwn(input, field))) return null;
     const period = periodChange(input.period);
     return period ? { period } : null;
   }
@@ -497,7 +515,7 @@ const MonitoringSettings = (() => {
         ? { baselineBlocker: value.baselineBlocker } : {}) };
   }
 
-  return Object.freeze({ baseline, inclination, changes, revisions, at, editor, periodChange, writeChanges, metadataEditor, writeRevision });
+  return Object.freeze({ compatibleNode, baseline, inclination, changes, revisions, at, editor, periodChange, writeChanges, metadataEditor, writeRevision });
 })();
 // END GENERATED MONITORING SETTINGS
 
@@ -2157,6 +2175,37 @@ function getMeasurementPeriods_(source, towerId) {
   return readMeasurementCatalog_(source, towerId).periods;
 }
 
+function withCompatibleNodePeriod_(periods, towerId, from, through = null) {
+  var active = periods.filter(period =>
+    period.effectiveFrom <= from && from <= (period.effectiveThrough ?? Infinity));
+  if (active.length > 1 || active[0]?.effectiveFrom === from) return null;
+  // A handover changes interpretation only for subsequent samples and respects scheduled periods.
+  for (var period of periods) {
+    if (period.effectiveFrom > from) {
+      through = Math.min(through ?? Infinity, period.effectiveFrom - 1);
+    }
+  }
+  return periods.map(period => period === active[0] ? { ...period, effectiveThrough: from - 1 } : period)
+    .concat({ ...MonitoringSettings.compatibleNode, towerId: towerId, effectiveFrom: from,
+      effectiveThrough: through, baseline: null })
+    .sort((first, second) => first.effectiveFrom - second.effectiveFrom);
+}
+
+function resolvedMeasurementPeriods_(periods, towerId, revisions) {
+  for (var revision of revisions) {
+    if (!revision.automaticPeriod) continue;
+    periods = withCompatibleNodePeriod_(periods, towerId, revision.effectiveFrom,
+      revision.measurementPeriod.effectiveThrough) ?? periods;
+  }
+  return periods;
+}
+
+function baselineScopesChanged_(revisions, towerId, before, after) {
+  return revisions.some(item => item.baseline &&
+    MeasurementPeriods.referenceScope(before, towerId, item.effectiveFrom) !==
+      MeasurementPeriods.referenceScope(after, towerId, item.effectiveFrom));
+}
+
 function writeMeasurementPeriod_(request, properties, source, towerId, change) {
   var catalog = readMeasurementCatalog_(source, towerId);
   if (catalog.invalid) {
@@ -2172,25 +2221,26 @@ function writeMeasurementPeriod_(request, properties, source, towerId, change) {
 
   var from = change.effectiveFrom;
   var through = change.effectiveThrough ?? Infinity;
-  var periods = catalog.periods;
+  var current = resolvedMeasurementPeriods_(catalog.periods, towerId, revisions);
+  var closing;
   if (change.closeOpenPeriod) {
-    var open = periods.filter(period => period.effectiveThrough === null && period.effectiveFrom < from);
+    var open = current.filter(period => period.effectiveThrough === null && period.effectiveFrom < from);
     // A replacement starts at an explicit handover. Closing an open period may not rewrite its observed past.
-    if (open.length !== 1 || from <= Date.now() ||
-        from - 1000 < open[0].effectiveFrom) {
+    if (open.length !== 1 || from <= Date.now() || from - 1000 < open[0].effectiveFrom) {
       return monitoringWriteError_("INVALID_METADATA", "To close an open period, choose a future start after that period’s start.");
     }
-    periods = periods.map(period => period === open[0] ? { ...period, effectiveThrough: from - 1000 } : period);
+    closing = open[0];
   }
-  if (periods.some(period => from <= (period.effectiveThrough ?? Infinity) && period.effectiveFrom <= through)) {
+  if (current.some(period => period !== closing &&
+      from <= (period.effectiveThrough ?? Infinity) && period.effectiveFrom <= through)) {
     return monitoringWriteError_("METADATA_OVERLAP", "This range overlaps a saved period. Adjust the dates or close the open period at a future handover.");
   }
   var { closeOpenPeriod, ...period } = change;
-  periods = periods.concat({ ...period, towerId: towerId, baseline: null })
+  var periods = catalog.periods.map(entry => entry === closing ? { ...entry, effectiveThrough: from - 1000 } : entry)
+    .concat({ ...period, towerId: towerId, baseline: null })
     .sort((first, second) => first.effectiveFrom - second.effectiveFrom);
-  if (revisions.some(item => item.baseline &&
-      MeasurementPeriods.referenceScope(catalog.periods, towerId, item.effectiveFrom) !==
-        MeasurementPeriods.referenceScope(periods, towerId, item.effectiveFrom))) {
+  var resolved = resolvedMeasurementPeriods_(periods, towerId, revisions);
+  if (baselineScopesChanged_(revisions, towerId, current, resolved)) {
     return monitoringWriteError_("METADATA_BASELINE_CONFLICT", "This period changes the scope of a saved baseline. Use a future handover after the saved reference.");
   }
   var serialized = JSON.stringify({ revision: catalog.revision + 1, periods: periods });
@@ -2226,6 +2276,11 @@ function readMonitoringRevisions_(source, towerId) {
   }
 }
 
+function nextSettingsSecond_() {
+  // Master timestamps use whole seconds. A saved reference applies starting with the next second.
+  return Math.floor(Date.now() / 1000) * 1000 + 1000;
+}
+
 function writeMonitoringSettings_(request, properties, towerId) {
   var edits = MonitoringSettings.writeChanges(request.changes);
   if (!edits || !Number.isSafeInteger(request.revision) || request.revision < 0) {
@@ -2245,18 +2300,37 @@ function writeMonitoringSettings_(request, properties, towerId) {
       return monitoringWriteError_("SETTINGS_CONFLICT", "Settings changed in another session. Reload the latest settings.");
     }
 
-    var now = Date.now();
-    // Master timestamps use whole seconds. A saved reference applies starting with the next second.
-    var effectiveFrom = Math.max(Math.floor(now / 1000) * 1000 + 1000, revisions.at(-1)?.effectiveFrom ?? 0);
+    var { confirmCompatibleNode, ...settings } = edits;
+    var effectiveFrom = Math.max(nextSettingsSecond_(), revisions.at(-1)?.effectiveFrom ?? 0);
     var monitoring = getInclinationConfig_(source, towerId);
-    var problem = baselineWriteError_(monitoring, towerId, effectiveFrom, edits.baseline);
-    if (edits.baseline && problem) return monitoringWriteError_(problem.code, problem.message);
+    var current = monitoring.measurementPeriods ?? [];
+    var automaticPeriod = false;
+    if (confirmCompatibleNode && !monitoring.metadataEditor?.invalid) {
+      var active = MeasurementPeriods.selectedSettings(monitoring, effectiveFrom, towerId).policy;
+      var compatible = MonitoringSettings.compatibleNode;
+      if (active.coordinateConvention !== compatible.coordinateConvention ||
+          active.zConvention !== compatible.zConvention || active.aggregation !== compatible.aggregation) {
+        var proposed = withCompatibleNodePeriod_(current, towerId, effectiveFrom);
+        if (!proposed || baselineScopesChanged_(revisions, towerId, current, proposed)) {
+          return monitoringWriteError_("BASELINE_COORDINATE_REQUIRED",
+            "An existing measurement period or reference conflicts with this start time. Review the effective dates in Advanced Settings.");
+        }
+        monitoring.measurementPeriods = proposed;
+        automaticPeriod = true;
+      }
+    }
+    if (settings.baseline) {
+      var problem = baselineWriteError_(monitoring, towerId, effectiveFrom, settings.baseline);
+      if (problem) return monitoringWriteError_(problem.code, problem.message);
+    }
     var scope = MeasurementPeriods.referenceScope(monitoring.measurementPeriods, towerId, effectiveFrom);
     var policy = MeasurementPeriods.selectedSettings(monitoring, effectiveFrom, towerId).policy;
     var measurementPeriod = policy.firmware ? { firmware: policy.firmware,
       effectiveFrom: policy.effectiveFrom, effectiveThrough: policy.effectiveThrough } : null;
-    revisions.push({ effectiveFrom, ...edits, ...(edits.baseline ? {
-      scope: scope, towerId: towerId, coordinateConvention: policy.coordinateConvention, measurementPeriod: measurementPeriod
+    // The automatic period and its first baseline share one property revision and one write under this lock.
+    revisions.push({ effectiveFrom, ...settings, ...(settings.baseline ? {
+      scope: scope, towerId: towerId, coordinateConvention: policy.coordinateConvention, measurementPeriod: measurementPeriod,
+      ...(automaticPeriod ? { automaticPeriod: true } : {})
     } : {}) });
     return saveMonitoringProperty_(properties, towerId, monitoringPropertyKey_(towerId), JSON.stringify(revisions));
   } finally {
@@ -2280,13 +2354,13 @@ function baselineWriteError_(monitoring, towerId, timestamp, baseline) {
   }
   if (MeasurementPeriods.hasOverlappingPeriods(monitoring.measurementPeriods, towerId, timestamp)) {
     return { code: "BASELINE_COORDINATE_REQUIRED",
-      message: "Two measurement periods cover the current time. Review the date ranges in Measurement Metadata and resolve the overlap before saving X/Y." };
+      message: "Two measurement periods cover the current time. Resolve the overlap under Advanced Settings before saving X/Y." };
   }
   var scope = MeasurementPeriods.referenceScope(monitoring.measurementPeriods, towerId, timestamp);
   var policy = MeasurementPeriods.selectedSettings(monitoring, timestamp, towerId).policy;
   if (scope === null || policy.coordinateConvention === "unknown") {
     return { code: "BASELINE_COORDINATE_REQUIRED",
-      message: "No verified X/Y convention is active. In Measurement Metadata, add a verified period covering the current time and reload settings." };
+      message: "No verified X/Y convention is active. Confirm compatible Node firmware or add a verified period under Advanced Settings." };
   }
   if (policy.coordinateConvention === "roll-principal-pitch" && Math.abs(baseline?.y ?? 0) > 90) {
     return { code: "BASELINE_PITCH_RANGE", message: "This period uses principal Pitch. Enter Y between −90° and 90°." };
@@ -2348,10 +2422,14 @@ function getInclinationConfig_(source, towerId = TELEMETRY_TOWER_ID) {
     return { ...result, baseline: null, baselineConfigError: true,
       ...(result.metadataEditor ? { metadataEditor: { ...result.metadataEditor, writeEnabled: false } } : {}) };
   }
-  if (revisions?.length) result.settingsRevisions = revisions;
-  if (writeEnabled || revisions?.length) {
-    var current = MeasurementPeriods.selectedSettings(result, Date.now() + 1000, towerId);
-    var blocker = baselineWriteError_(result, towerId, Date.now() + 1000);
+  if (revisions.length) {
+    result.settingsRevisions = revisions;
+    if (!catalog.invalid) result.measurementPeriods = resolvedMeasurementPeriods_(catalog.periods, towerId, revisions);
+  }
+  if (writeEnabled || revisions.length) {
+    var previewTime = Math.max(nextSettingsSecond_(), revisions.at(-1)?.effectiveFrom ?? 0);
+    var current = MeasurementPeriods.selectedSettings(result, previewTime, towerId);
+    var blocker = baselineWriteError_(result, towerId, previewTime);
     result.settings = { writeEnabled: writeEnabled, revision: revisions.length,
       baselineBlocker: blocker?.message,
       baseline: current.baseline, inclination: current.inclination };

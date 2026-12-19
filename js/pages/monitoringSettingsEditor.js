@@ -1,6 +1,6 @@
 import { GravityTilt } from "../logic/gravityTilt.js?v=20261220.7";
-import { MeasurementPeriods } from "../logic/historyPeriods.js?v=20261220.7";
-import { MonitoringSettings } from "../logic/monitoringSettings.js?v=20261220.7";
+import { MeasurementPeriods } from "../logic/historyPeriods.js?v=20261220.8";
+import { MonitoringSettings } from "../logic/monitoringSettings.js?v=20261220.8";
 import { renderTowerSelect, resolveSelectedTowerId } from "../logic/towerSelection.js";
 
 const periodTime = new Intl.DateTimeFormat("en-GB", {
@@ -87,17 +87,24 @@ export class MonitoringSettingsEditor {
     this.saveButton = documentRef.getElementById("saveMonitoringSettings");
     this.reloadButton = documentRef.getElementById("reloadMonitoringSettings");
     this.status = documentRef.getElementById("monitoringSettingsStatus");
+    this.confirmsNode = documentRef.getElementById("confirmCompatibleNode");
+    this.usesVerifiedPeriod = documentRef.getElementById("useVerifiedPeriod");
+    this.advanced = documentRef.getElementById("measurementMetadata");
     this.towerId = "";
     this.busy = false;
     this.dirty = false;
     this.onTowerChange = onTowerChange;
     this.metadata = new MeasurementMetadataEditor(documentRef, signal, () => void this.saveMetadata());
     this.towerSelect.addEventListener("change", () => this.select(this.towerSelect.value), { signal });
-    this.fields.forEach(field => field.addEventListener("input", () => {
-      this.dirty = Boolean(this.edits());
-      this.status.textContent = "";
-      this.updateControls();
-    }, { signal }));
+    for (const input of [...this.fields, this.confirmsNode, this.usesVerifiedPeriod]) {
+      input.addEventListener("input", () => {
+        if (input === this.confirmsNode && input.checked) this.usesVerifiedPeriod.checked = false;
+        if (input === this.usesVerifiedPeriod && input.checked) this.confirmsNode.checked = false;
+        this.dirty = Boolean(this.edits());
+        this.status.textContent = "";
+        this.updateControls();
+      }, { signal });
+    }
     this.saveButton.addEventListener("click", () => void this.save(), { signal });
     this.reloadButton.addEventListener("click", () => void this.reload(), { signal });
   }
@@ -126,6 +133,7 @@ export class MonitoringSettingsEditor {
     this.unsubscribe = null;
     if (towerId !== this.towerId) this.onTowerChange();
     this.towerId = towerId;
+    this.advanced.open = false;
     this.dirty = false;
     this.metadata.clear();
     this.loadSnapshot(null);
@@ -142,6 +150,8 @@ export class MonitoringSettingsEditor {
   }
 
   loadSnapshot(monitoring) {
+    this.confirmsNode.checked = false;
+    this.usesVerifiedPeriod.checked = false;
     this.settings = monitoring?.settings ?? null;
     this.metadata.load(monitoring);
     for (const field of this.fields) {
@@ -150,7 +160,7 @@ export class MonitoringSettingsEditor {
     }
     this.status.textContent = monitoring?.baselineConfigError
       ? "Baseline configuration error. Restore the verified settings backup in Apps Script."
-      : this.settings?.writeEnabled ? (this.settings.baselineBlocker ?? "")
+      : this.settings?.writeEnabled ? ""
         : "Editing is unavailable. Ask an administrator to check the monitoring write service, then reload settings.";
     this.updateControls();
   }
@@ -165,12 +175,14 @@ export class MonitoringSettingsEditor {
       (draft[group] ??= {})[axis] = value;
       if (value !== (this.settings[group]?.[axis] ?? null)) changedGroups.add(group);
     }
+    if (this.confirmsNode.checked || this.usesVerifiedPeriod.checked) changedGroups.add("baseline");
     return changedGroups.size ? Object.fromEntries([...changedGroups].map(group => [group, draft[group]])) : null;
   }
 
   updateControls() {
     this.metadata.controls(this.busy);
-    this.fields.forEach(field => { field.disabled = this.busy || !this.settings?.writeEnabled; });
+    const disabled = this.busy || !this.settings?.writeEnabled;
+    for (const input of [...this.fields, this.confirmsNode, this.usesVerifiedPeriod]) input.disabled = disabled;
     this.saveButton.disabled = this.busy || !this.settings?.writeEnabled || !this.dirty;
     this.reloadButton.disabled = this.busy || !this.towerId;
     this.towerSelect.disabled = this.busy || !this.towerId;
@@ -197,19 +209,24 @@ export class MonitoringSettingsEditor {
   async save() {
     if (this.busy || !this.dirty) return;
     const edits = this.edits();
-    const changes = MonitoringSettings.changes(edits);
-    if (!changes) {
-      if (edits?.baseline && !MonitoringSettings.baseline(edits.baseline)) {
-        this.status.textContent = "Enter both Initial X and Initial Y from −180° to 180°. Leave Initial Z blank or enter 0° to 180°.";
-      } else {
-        this.status.textContent = "Check the warning limits. Relative Critical must exceed Relative Warning.";
-      }
+    const confirmed = this.confirmsNode.checked;
+    if (edits?.baseline && !confirmed && !this.usesVerifiedPeriod.checked) {
+      this.status.textContent = "Confirm the Node’s firmware to save its baseline. For other firmware, use Advanced Settings.";
       return;
     }
-
-    if (changes.baseline && this.settings.baselineBlocker) {
+    if (edits?.baseline && (!MonitoringSettings.baseline(edits.baseline) || (confirmed && edits.baseline.z === null))) {
+      this.status.textContent = confirmed
+        ? "Enter Initial X and Y from −180° to 180° and Initial Z from 0° to 180° using Set baseline on the Node."
+        : "Enter Initial X and Y from −180° to 180°. Leave Initial Z blank or enter 0° to 180° if Z is verified.";
+      return;
+    }
+    const changes = MonitoringSettings.writeChanges({ ...edits, ...(confirmed ? { confirmCompatibleNode: true } : {}) });
+    if (!changes) {
+      this.status.textContent = "Check the warning limits. Relative Critical must exceed Relative Warning.";
+      return;
+    }
+    if (changes.baseline && !confirmed && this.settings.baselineBlocker) {
       this.status.textContent = this.settings.baselineBlocker;
-      this.document.getElementById("measurementMetadata").open = true;
       return;
     }
     this.busy = true;
@@ -222,7 +239,6 @@ export class MonitoringSettingsEditor {
       this.status.textContent = "Settings saved for " + this.towerId + ". They apply from the next second.";
     } catch (error) {
       this.status.textContent = error.message;
-      if (error.code === "BASELINE_COORDINATE_REQUIRED") this.document.getElementById("measurementMetadata").open = true;
     } finally {
       this.busy = false;
       if (this.active && !this.unsubscribe) this.updateTowers(this.towers);
@@ -247,7 +263,7 @@ export class MonitoringSettingsEditor {
       if (this.dirty) {
         // Leave angles already entered in the form for the operator to review.
         this.settings = monitoring.settings;
-        this.status.textContent = this.settings?.baselineBlocker ?? "Review X/Y and save the baseline for the active period.";
+        this.status.textContent = "Review the baseline and confirm which firmware the Node uses before saving.";
         this.metadata.load(monitoring);
       } else {
         this.loadSnapshot(monitoring);

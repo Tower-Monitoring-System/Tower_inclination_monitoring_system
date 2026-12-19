@@ -310,24 +310,32 @@ test("monitoring updates require an operator, forward a distinct server secret a
   const h = harness();
   const towerId = 'TWR-01';
   const options = { action: 'write-monitoring', revision: 0,
-    changes: { baseline: { x: 0.08, y: 0.14, z: 0.16 } } };
+    changes: { baseline: { x: 0.08, y: 0.14, z: 0.16 }, confirmCompatibleNode: true } };
   assert.equal((await h.request(towerId, 'operator', undefined, options)).status, 503);
   h.env.SENSOR_MONITORING_WRITE_SECRET = 'different-server-write-secret-012345';
   assert.equal((await h.request(towerId, 'viewer', undefined, options)).status, 403);
   const bad = { ...options, changes: { inclination: { x: .3, y: .3, relativeWarning: .75, relativeCritical: .5 } } };
   assert.equal((await h.request(towerId, 'operator', undefined, bad)).status, 400);
   assert.equal(h.requests.length, 0);
+  const missingZ = { ...options, changes: { baseline: { x: 0.08, y: 0.14 }, confirmCompatibleNode: true } };
+  assert.equal((await h.request(towerId, 'operator', undefined, missingZ)).status, 400);
   await h.request(towerId);
 
+  const scope = JSON.stringify(['node-folded-pitch-spatial-tilt', 'roll-folded-pitch', 1000]);
+  const revision = { effectiveFrom: 1000, towerId, scope, coordinateConvention: 'roll-folded-pitch',
+    baseline: options.changes.baseline, automaticPeriod: true,
+    measurementPeriod: { firmware: 'node-folded-pitch-spatial-tilt', effectiveFrom: 1000, effectiveThrough: null } };
   h.respond((_url, request) => {
     const body = JSON.parse(request.body);
     assert.deepEqual(body, { token: 'secret-one', towerId, ...options, writeToken: h.env.SENSOR_MONITORING_WRITE_SECRET });
     return new Response(JSON.stringify({ ok: true, meta: { towerId, action: 'write-monitoring',
-      monitoring: { settings: { revision: 1, writeEnabled: true, baseline: options.changes.baseline } }
+      monitoring: { settings: { revision: 1, writeEnabled: true, baseline: options.changes.baseline },
+        settingsRevisions: [revision] }
     } }));
   });
   const saved = await (await h.request(towerId, 'operator', undefined, options)).json();
   assert.equal(saved.meta.monitoring.settings.revision, 1);
+  assert.deepEqual(saved.meta.monitoring.settingsRevisions, [revision]);
   assert.equal(saved.meta.action, 'write-monitoring');
   assert.ok(!JSON.stringify(saved).includes(h.env.SENSOR_MONITORING_WRITE_SECRET));
 

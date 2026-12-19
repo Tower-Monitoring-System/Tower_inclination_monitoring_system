@@ -1,4 +1,10 @@
 export const MonitoringSettings = (() => {
+  const compatibleNode = Object.freeze({
+    firmware: "node-folded-pitch-spatial-tilt",
+    coordinateConvention: "roll-folded-pitch",
+    zConvention: "structural-tilt",
+    aggregation: "raw"
+  });
   const valid = (value, min, max) => Number.isFinite(value) && value >= min && value <= max;
 
   function baseline(value) {
@@ -67,8 +73,15 @@ export const MonitoringSettings = (() => {
             (key[1] === "roll-principal-pitch" && Math.abs(edits.baseline.y) > 90)))) return null;
         const savedBinding = binding(change, towerId, key);
         if (!savedBinding) return null;
-        reference = { scope: change.scope, ...savedBinding };
-      } else if (["scope", "towerId", "coordinateConvention", "measurementPeriod"].some(field => Object.hasOwn(change, field))) {
+        if (Object.hasOwn(change, "automaticPeriod") &&
+            (change.automaticPeriod !== true || edits.baseline.z === undefined ||
+             savedBinding.measurementPeriod?.firmware !== compatibleNode.firmware ||
+             savedBinding.measurementPeriod?.effectiveFrom !== change.effectiveFrom ||
+             savedBinding.coordinateConvention !== compatibleNode.coordinateConvention)) return null;
+        reference = { scope: change.scope, ...savedBinding,
+          ...(change.automaticPeriod ? { automaticPeriod: true } : {}) };
+      } else if (["scope", "towerId", "coordinateConvention", "measurementPeriod", "automaticPeriod"]
+        .some(field => Object.hasOwn(change, field))) {
         return null;
       }
       previous = change.effectiveFrom;
@@ -108,8 +121,13 @@ export const MonitoringSettings = (() => {
   }
 
   function writeChanges(input) {
-    if (!input || !Object.hasOwn(input, "period")) return changes(input);
-    if (Object.hasOwn(input, "baseline") || Object.hasOwn(input, "inclination")) return null;
+    if (!input || !Object.hasOwn(input, "period")) {
+      const edits = changes(input);
+      if (!input || !Object.hasOwn(input, "confirmCompatibleNode")) return edits;
+      return input.confirmCompatibleNode === true && edits?.baseline?.z !== undefined
+        ? { ...edits, confirmCompatibleNode: true } : null;
+    }
+    if (["baseline", "inclination", "confirmCompatibleNode"].some(field => Object.hasOwn(input, field))) return null;
     const period = periodChange(input.period);
     return period ? { period } : null;
   }
@@ -131,5 +149,5 @@ export const MonitoringSettings = (() => {
         ? { baselineBlocker: value.baselineBlocker } : {}) };
   }
 
-  return Object.freeze({ baseline, inclination, changes, revisions, at, editor, periodChange, writeChanges, metadataEditor, writeRevision });
+  return Object.freeze({ compatibleNode, baseline, inclination, changes, revisions, at, editor, periodChange, writeChanges, metadataEditor, writeRevision });
 })();

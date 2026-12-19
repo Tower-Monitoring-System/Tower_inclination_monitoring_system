@@ -11,7 +11,7 @@ import {
   renderTowerSelect,
   resolveSelectedTowerId
 } from "../logic/towerSelection.js";
-import { localIsoDate, shiftLocalDate } from "../logic/towerMonitoringProcessor.js?v=20261220.7";
+import { localIsoDate, shiftLocalDate } from "../logic/towerMonitoringProcessor.js?v=20261220.8";
 import { downloadSensorDataWorkbook } from "../utils/xlsxExporter.js?v=20261220.7";
 
 const PERIOD_COPY = Object.freeze({

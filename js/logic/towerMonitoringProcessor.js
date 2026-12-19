@@ -2,7 +2,7 @@ import { STATION_STATUS } from "../core/constants.js?v=20261220.7";
 import { createAlertConfiguration } from "../core/settingsDefaults.js?v=20261220.7";
 import { GravityTilt } from "./gravityTilt.js?v=20261220.7";
 
-import { MeasurementPeriods } from "./historyPeriods.js?v=20261220.7";
+import { MeasurementPeriods } from "./historyPeriods.js?v=20261220.8";
 
 const DIRECTION_LABELS = ["+X", "+X / +Y", "+Y", "−X / +Y", "−X", "−X / −Y", "−Y", "+X / −Y"];
 const VIETNAM_TIME = new Intl.DateTimeFormat("en-CA", {

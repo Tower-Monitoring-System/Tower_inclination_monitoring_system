@@ -12,6 +12,7 @@ function sample(index, x = 1) {
 }
 function harness(rows, sheetHeaders = headers, writable = false) {
   const ranges = [];
+  const propertyWrites = [];
   let opens = 0;
   const properties = { SENSOR_DATA_SHARED_SECRET: 'secret', SENSOR_SHEET_ID: 'sheet', SENSOR_SHEET_NAME: 'TWR-01' };
   const sheet = {
@@ -26,7 +27,10 @@ function harness(rows, sheetHeaders = headers, writable = false) {
   };
   const context = vm.createContext({
     console: { error() {}, log() {}, warn() {} },
-    PropertiesService: { getScriptProperties: () => ({ getProperty: name => properties[name] ?? null, getProperties: () => ({ ...properties }), setProperty: (name, value) => { properties[name] = value; } }) },
+    PropertiesService: { getScriptProperties: () => ({ getProperty: name => properties[name] ?? null, getProperties: () => ({ ...properties }), setProperty: (name, value) => {
+      propertyWrites.push(name);
+      properties[name] = value;
+    } }) },
     SpreadsheetApp: { openById(id) {
       opens++;
       assert.equal(id, 'sheet');
@@ -51,7 +55,7 @@ function harness(rows, sheetHeaders = headers, writable = false) {
   });
   vm.runInContext(source, context, { filename: 'Code.gs' });
   return {
-    ranges, properties, context, get opens() { return opens; },
+    ranges, propertyWrites, properties, context, get opens() { return opens; },
     read(payload = { token: 'secret', towerId: 'TWR-01' }) {
       return JSON.parse(context.doPost({ postData: { contents: JSON.stringify(payload) } }).getContent());
     }
@@ -306,4 +310,82 @@ test('measurement metadata is stored for its tower, enables orientation before b
   assert.equal(handover.meta.monitoring.measurementPeriods.at(-2).effectiveThrough, at - 1000);
   assert.equal(handover.meta.monitoring.measurementPeriods.at(-1).effectiveFrom, at);
   assert.equal(handover.meta.monitoring.settingsRevisions.length, 1);
+});
+
+test('one confirmed Node save persists its period and baseline together, effective only for later samples', () => {
+  const rows = [sample(1)];
+  const h = harness(rows, headers, true);
+  const writeToken = 'mock-compatible-node-write-secret-00000';
+  h.properties.SENSOR_MONITORING_WRITE_SECRET = writeToken;
+  let now = Date.parse('2026-11-20T10:00:00.500+07:00');
+  h.context.Date = class FixedDate extends Date {
+    static now() { return now; }
+  };
+  const request = { token: 'secret', writeToken, towerId: 'TWR-01', action: 'write-monitoring', revision: 0 };
+  const baseline = { x: .1, y: .2, z: .23 };
+  const changes = { baseline, confirmCompatibleNode: true };
+  const original = h.read();
+  const paper = original.meta.monitoring.measurementPeriods[0];
+  assert.equal(h.read({ ...request, changes: { baseline } }).errorCode, 'BASELINE_COORDINATE_REQUIRED');
+  assert.equal(h.read({ ...request, changes: { ...changes, baseline: { x: .1, y: .2 } } }).errorCode, 'INVALID_SETTINGS');
+  assert.deepEqual(h.propertyWrites, []);
+
+  const saved = h.read({ ...request, changes });
+  assert.equal(saved.ok, true);
+  const key = 'SENSOR_MONITORING_SETTINGS:TWR-01';
+  assert.deepEqual(h.propertyWrites, [key]);
+  const [first] = saved.meta.monitoring.settingsRevisions;
+  const from = first.effectiveFrom;
+  assert.equal(from, Date.parse('2026-11-20T10:00:01+07:00'));
+  assert.equal(first.automaticPeriod, true);
+  assert.equal(first.confirmCompatibleNode, undefined);
+  assert.deepEqual(saved.meta.monitoring.settings.baseline, baseline);
+  assert.deepEqual(saved.meta.monitoring.measurementPeriods, [paper, {
+    towerId: 'TWR-01', firmware: 'node-folded-pitch-spatial-tilt', effectiveFrom: from, effectiveThrough: null,
+    coordinateConvention: 'roll-folded-pitch', zConvention: 'structural-tilt', aggregation: 'raw', baseline: null
+  }]);
+
+  now += 65_000;
+  const next = h.read({ ...request, revision: 1, changes: { ...changes, baseline: { x: .2, y: .3, z: .36 } } });
+  assert.equal(next.ok, true);
+  assert.deepEqual(next.meta.monitoring.measurementPeriods, saved.meta.monitoring.measurementPeriods);
+  assert.equal(next.meta.monitoring.settingsRevisions[1].automaticPeriod, undefined);
+  assert.deepEqual(h.propertyWrites, [key, key]);
+
+  const restarted = harness(rows, headers, true);
+  Object.assign(restarted.properties, h.properties);
+  const read = restarted.read();
+  assert.deepEqual(read.data, original.data);
+  assert.deepEqual(read.meta.monitoring.measurementPeriods, next.meta.monitoring.measurementPeriods);
+  assert.deepEqual(read.meta.monitoring.settingsRevisions, next.meta.monitoring.settingsRevisions);
+  const second = next.meta.monitoring.settingsRevisions[1].effectiveFrom;
+  Object.assign(restarted.context, { from, second, monitoring: read.meta.monitoring });
+  const angles = JSON.parse(vm.runInContext(`JSON.stringify([
+    [from - 1, 'TWR-01'], [from, 'TWR-01'], [second, 'TWR-01'], [from, 'TWR-02']
+  ].map(([timestamp, tower]) => {
+    const { orientation, structuralTiltDegrees } = MeasurementPeriods.evaluate(
+      { x: .1, y: .2, z: .23, timestamp }, { ...monitoring, towerId: 'TWR-01' }, second + 7_200_000, tower);
+    return [orientation?.relativeTiltDegrees, structuralTiltDegrees];
+  }))`, restarted.context));
+  assert.deepEqual(angles[0], [null, null]);
+  assert.deepEqual(angles[1], [0, .23]);
+  assert.ok(angles[2][0] > .14);
+  assert.equal(angles[2][1], .23);
+  assert.deepEqual(angles[3], [null, null]);
+
+  const future = from + 86_400_000;
+  const replacement = { firmware: 'legacy-yaw', coordinateConvention: 'roll-principal-pitch', zConvention: 'yaw',
+    aggregation: 'raw', effectiveFrom: future, effectiveThrough: null, closeOpenPeriod: true };
+  const handover = h.read({ ...request, changes: { period: replacement } });
+  assert.equal(handover.ok, true);
+  assert.equal(handover.meta.monitoring.measurementPeriods.at(-2).effectiveThrough, future - 1);
+  now = future + 400;
+  const backToCompatible = h.read({ ...request, revision: 2, changes });
+  assert.equal(backToCompatible.ok, true);
+  const periods = backToCompatible.meta.monitoring.measurementPeriods;
+  assert.equal(periods.at(-2).zConvention, 'yaw');
+  assert.equal(periods.at(-2).effectiveThrough, future + 999);
+  assert.equal(periods.at(-1).effectiveFrom, future + 1000);
+  assert.equal(periods.at(-1).zConvention, 'structural-tilt');
+  assert.deepEqual(periods[0], paper);
 });
