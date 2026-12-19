@@ -388,43 +388,14 @@
   opacity: 0.55;
 }
 
-#measurementMetadata > summary {
-  color: #284263;
-  cursor: pointer;
-  font-size: 0.77rem;
-  font-weight: 800;
-}
-
-#measurementMetadata > h3 {
-  color: #284263;
-  font-size: 0.77rem;
-}
-
-#measurementMetadata > p,
-#measurementPeriodsList,
-.metadata-close-period,
-.settings-confirmation {
-  color: var(--muted);
-  font-size: 0.69rem;
-  line-height: 1.55;
-}
-
-#measurementPeriodsList {
-  margin: 8px 0 14px;
-  padding-left: 18px;
-  overflow-wrap: anywhere;
-}
-
-.metadata-close-period,
 .settings-confirmation {
   display: flex;
   gap: 7px;
   align-items: baseline;
   margin: 12px 0;
-}
-
-#measurementMetadataStatus:empty {
-  display: none;
+  color: var(--muted);
+  font-size: 0.69rem;
+  line-height: 1.55;
 }
 
 .settings-calibration-actions {

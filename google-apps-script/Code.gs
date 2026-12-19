@@ -2313,7 +2313,7 @@ function writeMonitoringSettings_(request, properties, towerId) {
         var proposed = withCompatibleNodePeriod_(current, towerId, effectiveFrom);
         if (!proposed || baselineScopesChanged_(revisions, towerId, current, proposed)) {
           return monitoringWriteError_("BASELINE_COORDINATE_REQUIRED",
-            "An existing measurement period or reference conflicts with this start time. Review the effective dates in Advanced Settings.");
+            "A verified period or saved reference conflicts with the new start time. Ask an administrator to review this tower’s measurement history in Apps Script.");
         }
         monitoring.measurementPeriods = proposed;
         automaticPeriod = true;
@@ -2354,13 +2354,13 @@ function baselineWriteError_(monitoring, towerId, timestamp, baseline) {
   }
   if (MeasurementPeriods.hasOverlappingPeriods(monitoring.measurementPeriods, towerId, timestamp)) {
     return { code: "BASELINE_COORDINATE_REQUIRED",
-      message: "Two measurement periods cover the current time. Resolve the overlap under Advanced Settings before saving X/Y." };
+      message: "Two measurement periods cover the current time. Ask an administrator to resolve the overlap in Apps Script before saving the baseline." };
   }
   var scope = MeasurementPeriods.referenceScope(monitoring.measurementPeriods, towerId, timestamp);
   var policy = MeasurementPeriods.selectedSettings(monitoring, timestamp, towerId).policy;
   if (scope === null || policy.coordinateConvention === "unknown") {
     return { code: "BASELINE_COORDINATE_REQUIRED",
-      message: "No verified X/Y convention is active. Confirm compatible Node firmware or add a verified period under Advanced Settings." };
+      message: "No verified X/Y convention is active. Confirm compatible Node firmware or ask an administrator to verify this tower’s measurement period." };
   }
   if (policy.coordinateConvention === "roll-principal-pitch" && Math.abs(baseline?.y ?? 0) > 90) {
     return { code: "BASELINE_PITCH_RANGE", message: "This period uses principal Pitch. Enter Y between −90° and 90°." };

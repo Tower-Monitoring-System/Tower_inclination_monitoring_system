@@ -13,7 +13,7 @@
   <link rel="stylesheet" href="./css/list.css?v=20260824.6" />
   <link rel="stylesheet" href="./css/alerts.css?v=20260824.3" />
   <link rel="stylesheet" href="./css/towers.css?v=20261220.3" />
-  <link rel="stylesheet" href="./css/settings.css?v=20261220.8" />
+  <link rel="stylesheet" href="./css/settings.css?v=20261220.9" />
 </head>
 <body class="dashboard-loading" data-page="dashboard">
   <a class="skip-link" href="#dashboardContent">Skip to dashboard content</a>
@@ -630,58 +630,10 @@
                   <svg aria-hidden="true"><use href="#icon-refresh"></use></svg><span>Read current values</span>
                 </button>
                 <button class="secondary-button" id="reloadMonitoringSettings" type="button" disabled>Reload settings</button>
-                <button class="primary-button" id="saveMonitoringSettings" type="button" disabled>Save MPU6050 settings</button>
+                <button class="primary-button" id="saveMonitoringSettings" type="button" disabled>Save</button>
                 <p id="settingsCurrentValues" aria-live="polite"></p>
                 <p id="monitoringSettingsStatus" role="status"></p>
               </div>
-
-              <details class="settings-section" id="measurementMetadata">
-                <summary>Advanced Settings</summary>
-                <h3>Measurement Metadata</h3>
-                <p>Declare the verified firmware and angle conventions for this tower. Times are in Vietnam (UTC+7).</p>
-                <ul id="measurementPeriodsList" aria-label="Saved measurement periods"></ul>
-                <div class="settings-axis-grid">
-                  <label class="settings-field"><span>Firmware version</span>
-                    <input id="metadataFirmware" type="text" maxlength="80" placeholder="Installed version">
-                  </label>
-                  <label class="settings-field"><span>Effective from</span>
-                    <input id="metadataFrom" type="datetime-local" step="1">
-                  </label>
-                  <label class="settings-field"><span>Effective through (optional)</span>
-                    <input id="metadataThrough" type="datetime-local" step="1">
-                  </label>
-                  <label class="settings-field"><span>X/Y convention</span>
-                    <select id="metadataCoordinates">
-                      <option value="">Select a convention</option>
-                      <option value="roll-folded-pitch">Roll / folded Pitch (Node telemetry)</option>
-                      <option value="roll-principal-pitch">Roll / principal Pitch, ±90°</option>
-                      <option value="unknown">Unverified</option>
-                    </select>
-                  </label>
-                  <label class="settings-field"><span>Z meaning</span>
-                    <select id="metadataZ">
-                      <option value="">Select a meaning</option>
-                      <option value="structural-tilt">Spatial / Structural Tilt</option>
-                      <option value="yaw">Yaw</option>
-                      <option value="unknown">Unverified</option>
-                    </select>
-                  </label>
-                  <label class="settings-field"><span>Dashboard readings</span>
-                    <select id="metadataAggregation">
-                      <option value="raw">Node samples</option>
-                      <option value="three-records">Paper average (up to 3 archived samples)</option>
-                    </select>
-                  </label>
-                </div>
-                <label class="metadata-close-period">
-                  <input id="metadataCloseOpen" type="checkbox"> Close the current open period at the new start time
-                </label>
-                <button id="saveMeasurementMetadata" class="secondary-button" type="button" disabled>Save measurement period</button>
-                <p id="measurementMetadataStatus" role="status"></p>
-                <label class="settings-confirmation">
-                  <input id="useVerifiedPeriod" type="checkbox" disabled> Use the active verified measurement period for a baseline from other firmware.
-                </label>
-              </details>
               </article>
             </div>
 
@@ -780,6 +732,6 @@
     <span id="dashboardToastMessage"></span>
   </div>
 
-  <script type="module" src="./js/app.js?v=20261220.8"></script>
+  <script type="module" src="./js/app.js?v=20261220.9"></script>
 </body>
 </html>
