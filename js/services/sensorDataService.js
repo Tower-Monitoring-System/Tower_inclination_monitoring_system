@@ -1,8 +1,9 @@
-import { MeasurementPeriods } from "../logic/historyPeriods.js";
-import { GravityTilt } from "../logic/gravityTilt.js?v=20261220.3";
-import { SENSOR_DATA_CONFIG } from "../core/config.js?v=20261220.3";
+import { MeasurementPeriods } from "../logic/historyPeriods.js?v=20261220.4";
+import { MonitoringSettings } from "../logic/monitoringSettings.js";
+import { GravityTilt } from "../logic/gravityTilt.js?v=20261220.4";
+import { SENSOR_DATA_CONFIG } from "../core/config.js?v=20261220.4";
 import { SUPABASE_CONFIG } from "../core/supabaseConfig.js";
-import { normalizeSensorListPayload } from "../logic/sensorDataProcessor.js?v=20261220.3";
+import { normalizeSensorListPayload } from "../logic/sensorDataProcessor.js?v=20261220.4";
 import { getSupabaseClient } from "./supabaseClient.js?v=20260901.1";
 
 export class SensorDataRequestError extends Error {
@@ -56,7 +57,13 @@ export class SensorDataService {
           const next = result.readings[index];
           return ["date", "time", "x", "y", "z", "battery"].every(key => reading[key] === next[key]);
         });
-        entry.result = same ? Object.freeze({ ...result, readings: previous }) : result;
+        const saved = entry.result?.meta.monitoring;
+        const newer = (saved?.settings?.revision ?? 0) > (result.meta.monitoring?.settings?.revision ?? 0);
+        entry.result = Object.freeze({
+          ...result,
+          readings: same ? previous : result.readings,
+          meta: newer ? Object.freeze({ ...result.meta, monitoring: saved }) : result.meta
+        });
         entry.updatedAt = Date.now();
         entry.failures = 0;
         entry.error = null;
@@ -77,6 +84,21 @@ export class SensorDataService {
       });
     }
     return this.waitForResult(entry.promise, options.signal);
+  }
+
+  async saveMonitoringSettings(towerId, changes, revision) {
+    const monitoring = await this.performRequest(new AbortController(), { towerId, write: { changes, revision } });
+    if (this.destroyed) return monitoring;
+    const entry = this.entries.get(towerId);
+    if (entry?.result && (entry.result.meta.monitoring?.settings?.revision ?? 0) <= monitoring.settings.revision) {
+      entry.result = Object.freeze({
+        ...entry.result,
+        meta: Object.freeze({ ...entry.result.meta, monitoring })
+      });
+      entry.error = null;
+      this.publish(entry, { result: entry.result, error: null });
+    }
+    return monitoring;
   }
 
   entryFor(towerId) {
@@ -171,7 +193,9 @@ export class SensorDataService {
             apikey: SUPABASE_CONFIG.publishableKey,
             "Content-Type": "application/json"
           },
-          body: JSON.stringify(options.towerId ? { towerId: options.towerId } : {}),
+          body: JSON.stringify(options.write
+            ? { towerId: options.towerId, action: "write-monitoring", ...options.write }
+            : options.towerId ? { towerId: options.towerId } : {}),
           cache: "no-store",
           signal: controller.signal
         }
@@ -189,13 +213,21 @@ export class SensorDataService {
 
       if (!response.ok || payload?.ok === false) {
         const message = response.status === 401 || response.status === 403
-          ? "You are not authorized to view sensor data."
+          ? (options.write ? "You are not authorized to change monitoring settings." : "You are not authorized to view sensor data.")
           : typeof payload?.error === "string" && payload.error.length <= 220
             ? payload.error
             : "The sensor-data service is temporarily unavailable.";
         throw new SensorDataRequestError(message, { status: response.status, code: payload?.errorCode });
       }
 
+      if (options.write) {
+        const monitoring = payload?.ok === true && payload.meta?.action === "write-monitoring" && payload.meta.towerId === options.towerId
+          ? readMonitoring(payload.meta.monitoring, options.towerId) : null;
+        if (monitoring?.settings?.revision !== options.write.revision + 1) {
+          throw new SensorDataRequestError("The server did not confirm the settings update.");
+        }
+        return monitoring;
+      }
       const normalized = normalizeSensorListPayload(payload, this.config.maximumRecords);
       return Object.freeze({
         readings: normalized.readings,
@@ -248,8 +280,10 @@ export class SensorDataService {
 
 function readMonitoring(monitoring, towerId) {
   if (!monitoring || typeof monitoring !== "object") return null;
-  const { baseline, inclination, spatialTiltFrom, coordinateFrom, measurementPeriods } = monitoring;
+  const { baseline, inclination, spatialTiltFrom, coordinateFrom, measurementPeriods, settingsRevisions, settings } = monitoring;
   const periods = MeasurementPeriods.normalize(measurementPeriods, towerId);
+  const revisions = MonitoringSettings.revisions(settingsRevisions);
+  const editor = MonitoringSettings.editor(settings);
   const { x, y, criticalMultiplier, relativeWarning, relativeCritical } = inclination || {};
   const validLimits = [x, y, criticalMultiplier, relativeWarning, relativeCritical]
     .every(value => Number.isFinite(value) && value > 0) && relativeCritical > relativeWarning;
@@ -264,6 +298,8 @@ function readMonitoring(monitoring, towerId) {
     inclination: validLimits ? Object.freeze({ x, y, criticalMultiplier, relativeWarning, relativeCritical }) : null,
     ...(Number.isSafeInteger(spatialTiltFrom) && spatialTiltFrom >= 0 ? { spatialTiltFrom } : {}),
     ...(Number.isSafeInteger(coordinateFrom) && coordinateFrom >= 0 ? { coordinateFrom } : {}),
-    ...(periods.length ? { measurementPeriods: periods } : {})
+    ...(periods.length ? { measurementPeriods: periods } : {}),
+    ...(revisions.length ? { settingsRevisions: revisions } : {}),
+    ...(editor ? { settings: editor } : {})
   });
 }

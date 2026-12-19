@@ -219,20 +219,49 @@ const MeasurementPeriods = (() => {
       zConvention: Number.isFinite(configuration.spatialTiltFrom) ? structural : unknown };
   }
 
+  function referenceScope(periods, towerId, timestamp) {
+    const period = periodAt(periods, towerId, timestamp);
+    if (period === ambiguous || period?.coordinateConvention === unknown) return null;
+    if (period) return JSON.stringify([period.firmware, period.coordinateConvention, period.effectiveFrom]);
+    // A settings revision cannot cross even a finished firmware or calibration period.
+    const previousEnd = (periods ?? []).reduce((latest, entry) =>
+      entry.towerId === towerId && entry.effectiveThrough !== null && entry.effectiveThrough < timestamp
+        ? Math.max(latest, entry.effectiveThrough) : latest, -1);
+    return "unprofiled:" + previousEnd;
+  }
+
+  function selectedSettings(configuration, timestamp, towerId, now = timestamp) {
+    const policy = policyAt({ timestamp }, configuration, now, towerId);
+    if (!configuration.settingsRevisions?.length) {
+      return { policy, baseline: policy.baseline, inclination: configuration.inclination };
+    }
+    const scope = referenceScope(configuration.measurementPeriods, towerId, timestamp);
+    const { reference, limits } = MonitoringSettings.at(configuration.settingsRevisions, timestamp, scope);
+    return {
+      policy,
+      reference,
+      baseline: reference?.baseline ?? policy.baseline ?? null,
+      inclination: limits ? { ...limits, criticalMultiplier: configuration.inclination?.criticalMultiplier ?? GravityTilt.defaults.criticalMultiplier }
+        : configuration.inclination
+    };
+  }
+
   function evaluate(reading, configuration, now, towerId) {
     if (!GravityTilt.isPlausibleTimestamp(reading?.timestamp, now)) return {};
-    const policy = policyAt(reading, configuration, now, towerId);
-    const angles = coordinateReading(reading, policy.coordinateConvention);
-    const baseline = coordinateReading(policy.baseline, policy.coordinateConvention);
+    const { policy, reference, baseline: selectedBaseline, inclination } =
+      selectedSettings(configuration, reading.timestamp, towerId, now);
+    const convention = reference && policy.coordinateConvention === unknown ? folded : policy.coordinateConvention;
+    const angles = coordinateReading(reading, convention);
+    const baseline = coordinateReading(selectedBaseline, convention);
     const frame = GravityTilt.referenceFrame(baseline);
     const currentVector = GravityTilt.gravity(angles);
     const orientation = GravityTilt.measureVector(currentVector, frame);
     return {
-      scope: policy.firmware ? policy : policy.coordinateConvention === unknown ? ambiguous : baseline,
+      scope: reference ?? (policy.firmware ? policy : convention === unknown ? ambiguous : baseline),
       orientation,
       currentVector,
       baselineVector: frame?.vertical ?? null,
-      assessment: configuration.inclination ? GravityTilt.assess(orientation, configuration.inclination) : null,
+      assessment: inclination ? GravityTilt.assess(orientation, inclination) : null,
       structuralTiltDegrees: policy.zConvention === structural
         ? GravityTilt.structuralTiltAt(reading, policy.effectiveFrom, now, policy.effectiveThrough) : null
     };
@@ -289,7 +318,7 @@ const MeasurementPeriods = (() => {
     });
   }
 
-  return Object.freeze({ normalize, evaluate, archiveRevision, projectHistoricalReadings });
+  return Object.freeze({ normalize, evaluate, referenceScope, selectedSettings, archiveRevision, projectHistoricalReadings });
 })();
 // END GENERATED MEASUREMENT METADATA
 
@@ -311,6 +340,66 @@ const DEFAULT_MEASUREMENT_PERIODS = [
   }
 ];
 // END GENERATED MEASUREMENT PERIODS
+
+// BEGIN GENERATED MONITORING SETTINGS
+const MonitoringSettings = (() => {
+  const valid = (value, min, max) => Number.isFinite(value) && value >= min && value <= max;
+
+  function baseline(value) {
+    if (!valid(value?.x, -180, 180) || !valid(value?.y, -180, 180) ||
+        (value.z != null && !valid(value.z, 0, 180))) return null;
+    return { x: value.x, y: value.y, ...(value.z == null ? {} : { z: value.z }) };
+  }
+
+  function inclination(value) {
+    if (!valid(value?.x, 0.1, 90) || !valid(value?.y, 0.1, 90) ||
+        !valid(value?.relativeWarning, 0.1, 180) || !valid(value?.relativeCritical, 0.1, 180) ||
+        value.relativeCritical <= value.relativeWarning) return null;
+    return { x: value.x, y: value.y, relativeWarning: value.relativeWarning, relativeCritical: value.relativeCritical };
+  }
+
+  function changes(input) {
+    if (!input || typeof input !== "object") return null;
+    const reference = input.baseline === undefined ? undefined : baseline(input.baseline);
+    const limits = input.inclination === undefined ? undefined : inclination(input.inclination);
+    if (reference === null || limits === null || (!reference && !limits)) return null;
+    return { ...(reference ? { baseline: reference } : {}), ...(limits ? { inclination: limits } : {}) };
+  }
+
+  function revisions(value) {
+    if (!Array.isArray(value)) return [];
+    return value.flatMap(change => {
+      const reference = typeof change?.scope === "string" && change.scope.length <= 512 ? baseline(change.baseline) : null;
+      const limits = inclination(change?.inclination);
+      if (!Number.isSafeInteger(change?.effectiveFrom) || change.effectiveFrom < 0 || (!reference && !limits)) return [];
+      return [{ effectiveFrom: change.effectiveFrom,
+        ...(reference ? { baseline: reference, scope: change.scope } : {}),
+        ...(limits ? { inclination: limits } : {}) }];
+    });
+  }
+
+  function at(revisions, timestamp, scope) {
+    let reference;
+    let limits;
+    for (let index = (revisions?.length ?? 0) - 1; index >= 0; index -= 1) {
+      const change = revisions[index];
+      if (change.effectiveFrom > timestamp) continue;
+      if (!reference && change.baseline && change.scope === scope) reference = change;
+      if (!limits && change.inclination) limits = change.inclination;
+      if (reference && limits) break;
+    }
+    return { reference, limits };
+  }
+
+  function editor(value) {
+    if (!Number.isSafeInteger(value?.revision) || value.revision < 0 || typeof value.writeEnabled !== "boolean") return null;
+    return { revision: value.revision, writeEnabled: value.writeEnabled,
+      baseline: baseline(value.baseline), inclination: inclination(value.inclination) };
+  }
+
+  return Object.freeze({ baseline, inclination, changes, revisions, at, editor });
+})();
+// END GENERATED MONITORING SETTINGS
 
 var REQUIRED_HEADERS = Object.freeze(["Date", "Time", "X", "Y", "Z", "Battery"]);
 var MAXIMUM_ROWS = 20000;
@@ -479,7 +568,15 @@ function doPost(event) {
       return appendTelemetryBatch_(request, sheetId);
     }
 
+    var writeMonitoring = request.action === "write-monitoring";
+    if (writeMonitoring && !safeEqual_(request.writeToken, monitoringWriteSecret_(properties))) {
+      return monitoringWriteError_("UNAUTHORIZED", "Settings write access is unavailable.");
+    }
+
     var requestedTower = resolveRequestedTower_(request);
+    if (writeMonitoring && !requestedTower.provided) {
+      return monitoringWriteError_("INVALID_TOWER_ID", "Select a tower.");
+    }
     if (!requestedTower.valid) {
       return jsonResponse_({
         ok: false,
@@ -506,10 +603,14 @@ function doPost(event) {
 
     var resolvedTowerId = requestedTower.provided ? requestedTower.value : sheet.getName();
 
+    if (writeMonitoring && sheet.getName() !== resolvedTowerId) {
+      return monitoringWriteError_("INVALID_TOWER_ID", "Tower ID must match the sheet name.");
+    }
     var monitoring = getInclinationConfig_(snapshotScriptProperties_(properties), resolvedTowerId);
     var lastRow = sheet.getLastRow();
     var lastColumn = sheet.getLastColumn();
     if (lastRow < 1 || lastColumn < 1) {
+      if (writeMonitoring) return monitoringWriteError_("INVALID_SETTINGS", "The tower sheet needs the telemetry headers.");
       return jsonResponse_({
         ok: true,
         data: [],
@@ -526,6 +627,7 @@ function doPost(event) {
       });
     }
 
+    if (writeMonitoring) return writeMonitoringSettings_(request, properties, resolvedTowerId);
     var timeZone = "Asia/Ho_Chi_Minh";
     var snapshot = loadLatestSensorRows_(sheet, lastRow, indexes, timeZone);
 
@@ -1937,6 +2039,76 @@ function parseMonitoringTimestamp_(value) {
     new Date(millis + 7 * 3600000).toISOString().slice(0, 19) === raw.slice(0, 19) ? millis : null;
 }
 
+
+function monitoringPropertyKey_(towerId) {
+  return "SENSOR_MONITORING_SETTINGS:" + towerId;
+}
+
+function monitoringWriteSecret_(source) {
+  var secret = source.getProperty("SENSOR_MONITORING_WRITE_SECRET");
+  return typeof secret === "string" && secret.length >= 32 &&
+    !safeEqual_(secret, source.getProperty("SENSOR_DATA_SHARED_SECRET")) ? secret : null;
+}
+
+function readMonitoringRevisions_(source, towerId) {
+  var saved = source.getProperty(monitoringPropertyKey_(towerId));
+  if (!saved) return [];
+  try {
+    var revisions = JSON.parse(saved);
+    var normalized = MonitoringSettings.revisions(revisions);
+    return Array.isArray(revisions) && normalized.length === revisions.length ? normalized : null;
+  } catch (error) {
+    return null;
+  }
+}
+
+function writeMonitoringSettings_(request, properties, towerId) {
+  var edits = MonitoringSettings.changes(request.changes);
+  if (!edits || !Number.isSafeInteger(request.revision) || request.revision < 0) {
+    return monitoringWriteError_("INVALID_SETTINGS", "Enter valid angles and set Critical above Warning.");
+  }
+  var lock = LockService.getScriptLock();
+  if (!lock.tryLock(3000)) return monitoringWriteError_("BUSY", "Settings are busy. Try again.");
+  try {
+    var source = snapshotScriptProperties_(properties);
+    if (!safeEqual_(request.writeToken, monitoringWriteSecret_(source))) {
+      return monitoringWriteError_("UNAUTHORIZED", "Settings write access is unavailable.");
+    }
+    var revisions = readMonitoringRevisions_(source, towerId);
+    if (!revisions) return monitoringWriteError_("SETTINGS_UNAVAILABLE", "The saved settings need review in Apps Script.");
+    if (request.revision !== revisions.length) {
+      return monitoringWriteError_("SETTINGS_CONFLICT", "Settings changed in another session. Reload the latest settings.");
+    }
+
+    var now = Date.now();
+    // Master timestamps use whole seconds. A saved reference applies starting with the next second.
+    var effectiveFrom = Math.max(Math.floor(now / 1000) * 1000 + 1000, revisions.at(-1)?.effectiveFrom ?? 0);
+    var monitoring = getInclinationConfig_(source, towerId);
+    var scope = MeasurementPeriods.referenceScope(monitoring.measurementPeriods, towerId, effectiveFrom);
+    var current = MeasurementPeriods.selectedSettings(monitoring, effectiveFrom, towerId);
+    if (edits.baseline && (scope === null ||
+        (current.policy.coordinateConvention === "roll-principal-pitch" && Math.abs(edits.baseline.y) > 90))) {
+      return monitoringWriteError_("INVALID_SETTINGS", "The reference does not match this tower’s active coordinate convention.");
+    }
+
+    revisions.push({ effectiveFrom, ...edits, ...(edits.baseline ? { scope: scope } : {}) });
+    var serialized = JSON.stringify(revisions);
+    // Script Properties limit each value to 9 KB. Keep previous references intact when it is full.
+    if (encodeURIComponent(serialized).replace(/%[0-9A-F]{2}/g, "x").length > 9000) {
+      return monitoringWriteError_("SETTINGS_UNAVAILABLE", "This tower’s settings history has reached the Apps Script property limit.");
+    }
+    properties.setProperty(monitoringPropertyKey_(towerId), serialized);
+    return jsonResponse_({ ok: true, meta: { action: "write-monitoring", towerId: towerId,
+      monitoring: getInclinationConfig_(snapshotScriptProperties_(properties), towerId) } });
+  } finally {
+    lock.releaseLock();
+  }
+}
+
+function monitoringWriteError_(code, message) {
+  return jsonResponse_({ ok: false, errorCode: code, error: message });
+}
+
 function getInclinationConfig_(source, towerId = TELEMETRY_TOWER_ID) {
   var defaults = GravityTilt.defaults;
   var baseline = null;
@@ -1973,6 +2145,14 @@ function getInclinationConfig_(source, towerId = TELEMETRY_TOWER_ID) {
     var coordinateFrom = parseMonitoringTimestamp_(source.getProperty(SENSOR_COORDINATE_FROM_PROPERTY));
     if (spatialTiltFrom !== null) result.spatialTiltFrom = spatialTiltFrom;
     if (coordinateFrom !== null) result.coordinateFrom = coordinateFrom;
+  }
+  var revisions = readMonitoringRevisions_(source, towerId);
+  var writeEnabled = revisions !== null && Boolean(monitoringWriteSecret_(source));
+  if (revisions?.length) result.settingsRevisions = revisions;
+  if (writeEnabled || revisions?.length) {
+    var current = MeasurementPeriods.selectedSettings(result, Date.now() + 1000, towerId);
+    result.settings = { writeEnabled: writeEnabled, revision: revisions.length,
+      baseline: current.baseline, inclination: current.inclination };
   }
   return result;
 }

@@ -212,3 +212,13 @@ The authenticated sensor-data response includes read-only monitoring metadata fo
 3. **Register Tower:** In **System Settings > Tower Management**, add a Tower whose ID exactly matches the Google Sheet tab name (e.g., `TWR-01`).
 4. **View Monitoring & List:** Open **Towers** or **List** to verify real-time 3D vector orientation and data tables.
 5. **Check Supabase Edge Function Logs:** In Supabase Dashboard > **Edge Functions > sensor-data > Logs**, check for upstream 200 OK responses.
+
+### Editing MPU6050 settings from the website
+
+Deploy the updated `Code.gs` as a new version of the Apps Script deployment that already serves the website, and deploy the repository's `sensor-data` Edge Function. The CLI bundles the shared settings validator with the function.
+
+Add the same `SENSOR_MONITORING_WRITE_SECRET` to Apps Script **Script Properties** and to the Supabase project's **Edge Function Secrets**. Use a separate random value of at least 32 characters. Keep the existing telemetry and read secret in place. The write secret is server-side and is required in addition to the authenticated Supabase owner or operator session. Keep it out of browser files and the Master firmware.
+
+In **System Settings → MPU6050 Reference**, select a tower that has a sensor sheet. Enter the measured reference X and Y, and enter the verified Structural Tilt reference Z if available. You can also change the individual warning thresholds and the relative warning and critical thresholds. Select **Save MPU6050 settings**. **Reload settings** discards the draft and reloads the server's values.
+
+A successful save adds a revision for that tower, effective from the next whole second. Existing Sheet rows, active firmware settings, and historical baseline and threshold values are retained. The MPU6050 settings save separately from the battery settings' Apply button. If a change from another session was saved first, reload before editing again.

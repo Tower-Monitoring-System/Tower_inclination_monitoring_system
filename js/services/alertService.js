@@ -1,10 +1,10 @@
-import { ALERT_STATUS } from "../core/constants.js?v=20261220.3";
-import { GravityTilt } from "../logic/gravityTilt.js?v=20261220.3";
-import { createAlertConfiguration } from "../core/settingsDefaults.js?v=20261220.3";
-import { ALERT_CONFIG } from "../core/config.js?v=20261220.3";
-import { createAlertsFromReadings, summarizeAlerts } from "../logic/alertProcessor.js?v=20261220.3";
+import { ALERT_STATUS } from "../core/constants.js?v=20261220.4";
+import { GravityTilt } from "../logic/gravityTilt.js?v=20261220.4";
+import { createAlertConfiguration } from "../core/settingsDefaults.js?v=20261220.4";
+import { ALERT_CONFIG } from "../core/config.js?v=20261220.4";
+import { createAlertsFromReadings, summarizeAlerts } from "../logic/alertProcessor.js?v=20261220.4";
 
-import { MeasurementPeriods } from "../logic/historyPeriods.js";
+import { MeasurementPeriods } from "../logic/historyPeriods.js?v=20261220.4";
 
 export class AlertService {
   constructor(sensorDataService, options = {}) {

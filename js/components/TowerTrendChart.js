@@ -1,4 +1,4 @@
-import { CHART_CONSTANTS } from "../core/constants.js?v=20261220.3";
+import { CHART_CONSTANTS } from "../core/constants.js?v=20261220.4";
 
 function clamp(value, minimum, maximum) {
   return Math.min(maximum, Math.max(minimum, value));

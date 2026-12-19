@@ -8,9 +8,11 @@ const { test } = require('node:test');
 // Execute the actual Edge handler without network access or a Deno installation.
 const source = stripTypeScriptTypes(
   fs.readFileSync(path.join(__dirname, 'index.ts'), 'utf8')
-    .replace(/^import .*createClient.*;\r?\n/, ''),
+    .replace(/^import .*;\r?\n/gm, ''),
   { mode: 'strip' }
 );
+const settingsSource = fs.readFileSync(path.join(__dirname, '../_shared/monitoringSettings.js'), 'utf8')
+  .replace(/^export /m, '');
 const sample = (x = 1) => ({ Date: '2026-10-07', Time: '09:00:00', X: x, Y: 0, Z: 0, Battery: 13.2 });
 const upstream = (data = [sample()], towerId = 'TWR-01', truncated = false) => new Response(JSON.stringify({
   ok: true, data, meta: { towerId, truncated }
@@ -73,7 +75,7 @@ function harness() {
     },
     clearTimeout(id) { timers.delete(id); }
   });
-  vm.runInContext(source, context, { filename: 'index.ts' });
+  vm.runInContext(settingsSource + '\n' + source, context, { filename: 'index.ts' });
   return {
     env, users, requests, authCalls, roleCalls,
     respond(callback) { fetchHandler = callback; },
@@ -84,12 +86,12 @@ function harness() {
         if (timer.due <= now) { timers.delete(id); timer.callback(); }
       }
     },
-    request(towerId, jwt = 'owner', origin = 'https://tower.example') {
+    request(towerId, jwt = 'owner', origin = 'https://tower.example', update) {
       const payload = arguments.length === 0 ? { towerId: 'TWR-01' }
         : towerId === undefined ? {} : { towerId };
       return handler(new Request('https://project.supabase.co/functions/v1/sensor-data', {
         method: 'POST', headers: { origin, authorization: `Bearer ${jwt}`, 'content-type': 'application/json' },
-        body: JSON.stringify(payload)
+        body: JSON.stringify({ ...payload, ...update })
       }));
     }
   };
@@ -304,4 +306,35 @@ test('authenticated monitoring metadata is allowlisted, tower-scoped, and histor
   assert.equal(otherTower.meta.monitoring, null);
   assert.equal(allowed.data[0].Z, -175);
   assert.equal(JSON.stringify(allowed).includes('must-stay-upstream'), false);
+});
+
+test("monitoring updates require an operator, forward a distinct server secret and invalidate read cache", async () => {
+  const h = harness();
+  const towerId = 'TWR-01';
+  const options = { action: 'write-monitoring', revision: 0,
+    changes: { baseline: { x: 0.08, y: 0.14, z: 0.16 } } };
+  assert.equal((await h.request(towerId, 'operator', undefined, options)).status, 503);
+  h.env.SENSOR_MONITORING_WRITE_SECRET = 'different-server-write-secret-012345';
+  assert.equal((await h.request(towerId, 'viewer', undefined, options)).status, 403);
+  const bad = { ...options, changes: { inclination: { x: .3, y: .3, relativeWarning: .75, relativeCritical: .5 } } };
+  assert.equal((await h.request(towerId, 'operator', undefined, bad)).status, 400);
+  assert.equal(h.requests.length, 0);
+  await h.request(towerId);
+
+  h.respond((_url, request) => {
+    const body = JSON.parse(request.body);
+    assert.deepEqual(body, { token: 'secret-one', towerId, ...options, writeToken: h.env.SENSOR_MONITORING_WRITE_SECRET });
+    return new Response(JSON.stringify({ ok: true, meta: { towerId, action: 'write-monitoring',
+      monitoring: { settings: { revision: 1, writeEnabled: true, baseline: options.changes.baseline } }
+    } }));
+  });
+  const saved = await (await h.request(towerId, 'operator', undefined, options)).json();
+  assert.equal(saved.meta.monitoring.settings.revision, 1);
+  assert.equal(saved.meta.action, 'write-monitoring');
+  assert.ok(!JSON.stringify(saved).includes(h.env.SENSOR_MONITORING_WRITE_SECRET));
+
+  h.respond(async () => upstream([sample(2)], towerId));
+  assert.equal((await (await h.request(towerId)).json()).data[0].X, 2);
+  assert.equal(h.requests.length, 3);
+  assert.equal((await h.request(towerId, 'operator', undefined, options)).status, 502, 'read-only upstream never acknowledges a write');
 });

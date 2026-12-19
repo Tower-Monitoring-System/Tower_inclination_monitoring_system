@@ -1,18 +1,18 @@
-import { SENSOR_DATA_CONFIG } from "../core/config.js?v=20261220.3";
-import { createAlertConfiguration } from "../core/settingsDefaults.js?v=20261220.3";
+import { SENSOR_DATA_CONFIG } from "../core/config.js?v=20261220.4";
+import { createAlertConfiguration } from "../core/settingsDefaults.js?v=20261220.4";
 import {
   filterSensorReadings,
   getLatestReadingDate,
   paginateSensorReadings,
   sortSensorReadings
-} from "../logic/sensorDataProcessor.js?v=20261220.3";
+} from "../logic/sensorDataProcessor.js?v=20261220.4";
 import {
   NO_TOWERS_MESSAGE,
   renderTowerSelect,
   resolveSelectedTowerId
 } from "../logic/towerSelection.js";
-import { localIsoDate, shiftLocalDate } from "../logic/towerMonitoringProcessor.js?v=20261220.3";
-import { downloadSensorDataWorkbook } from "../utils/xlsxExporter.js?v=20261220.3";
+import { localIsoDate, shiftLocalDate } from "../logic/towerMonitoringProcessor.js?v=20261220.4";
+import { downloadSensorDataWorkbook } from "../utils/xlsxExporter.js?v=20261220.4";
 
 const PERIOD_COPY = Object.freeze({
   day: Object.freeze({

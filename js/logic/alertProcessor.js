@@ -2,11 +2,11 @@ import {
   ALERT_SEVERITY,
   ALERT_STATUS,
   ALERT_TYPE
-} from "../core/constants.js?v=20261220.3";
-import { createAlertConfiguration } from "../core/settingsDefaults.js?v=20261220.3";
-import { GravityTilt } from "./gravityTilt.js?v=20261220.3";
+} from "../core/constants.js?v=20261220.4";
+import { createAlertConfiguration } from "../core/settingsDefaults.js?v=20261220.4";
+import { GravityTilt } from "./gravityTilt.js?v=20261220.4";
 
-import { MeasurementPeriods } from "./historyPeriods.js";
+import { MeasurementPeriods } from "./historyPeriods.js?v=20261220.4";
 
 const VALID_TYPES = new Set(["all", ...Object.values(ALERT_TYPE)]);
 const VALID_SEVERITIES = new Set(["all", ...Object.values(ALERT_SEVERITY)]);

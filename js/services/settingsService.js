@@ -3,10 +3,10 @@ import {
   DEFAULT_SYSTEM_SETTINGS,
   createAlertConfiguration,
   mergeSystemSettings
-} from "../core/settingsDefaults.js?v=20261220.3";
-import { validateSystemSettings } from "../logic/settingsValidation.js?v=20261220.3";
-import { Esp32SettingsAdapter } from "./esp32SettingsAdapter.js?v=20261220.3";
-import { SettingsRepository } from "./settingsRepository.js?v=20261220.3";
+} from "../core/settingsDefaults.js?v=20261220.4";
+import { validateSystemSettings } from "../logic/settingsValidation.js?v=20261220.4";
+import { Esp32SettingsAdapter } from "./esp32SettingsAdapter.js?v=20261220.4";
+import { SettingsRepository } from "./settingsRepository.js?v=20261220.4";
 
 export class SettingsValidationError extends Error {
   constructor(errors) {

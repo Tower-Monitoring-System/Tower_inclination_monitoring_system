@@ -51,6 +51,7 @@ const initialRows = [
   monitoring.measurementPeriods = JSON.parse(vm.runInNewContext(
     appsScript + '\nJSON.stringify(getMeasurementPeriods_({ getProperty: () => null }, "TWR-01"));'
   ));
+  monitoring.settings = { revision: 0, writeEnabled: true, baseline: monitoring.baseline, inclination: monitoring.inclination };
   let browser;
   let page;
   const consoleErrors = [];
@@ -86,13 +87,24 @@ const initialRows = [
       if (url.includes('/functions/v1/sensor-data')) {
         if (route.request().method() === 'OPTIONS') return route.fulfill({ status: 204,
           headers: { 'Access-Control-Allow-Origin': '*', 'Access-Control-Allow-Headers': '*', 'Access-Control-Allow-Methods': 'POST, OPTIONS' } });
-        const towerId = route.request().postDataJSON().towerId;
+        const request = route.request().postDataJSON();
+        const { towerId } = request;
+        const otherMonitoring = { settings: { revision: 0, writeEnabled: true, baseline: null, inclination: monitoring.inclination } };
+        if (request.action === 'write-monitoring') {
+          assert.equal(towerId, 'TWR-01');
+          assert.equal(request.revision, 0);
+          assert.deepEqual(request.changes.baseline, { x: 0.08, y: 0.14, z: 0.16 });
+          assert.equal(request.changes.inclination.relativeWarning, 0.35);
+          monitoring.settings = { ...monitoring.settings, ...request.changes, revision: 1 };
+          return route.fulfill({ contentType: 'application/json', headers: { 'Access-Control-Allow-Origin': '*' },
+            body: JSON.stringify({ ok: true, meta: { action: "write-monitoring", towerId, monitoring } }) });
+        }
         calls.push(towerId);
         if (calls.length === 1) await initialGate;
         const data = towerId === 'TWR-02' ? [{ Date: '2026-10-07', Time: '10:08:30', X: -3, Y: 4, Z: null, Battery: 12.5 }] : rows;
         return route.fulfill({ status: fail ? 502 : 200, contentType: 'application/json', headers: { 'Access-Control-Allow-Origin': '*' },
           body: JSON.stringify(fail ? { ok: false, error: 'Sensor data source is unavailable.' }
-            : { ok: true, data, meta: { towerId, monitoring: towerId === "TWR-01" ? monitoring : null, generatedAt: new Date().toISOString() } }) });
+            : { ok: true, data, meta: { towerId, monitoring: towerId === "TWR-01" ? monitoring : otherMonitoring, generatedAt: new Date().toISOString() } }) });
       }
       // Fonts and unrelated CDNs are intentionally offline in this smoke run.
       return route.fulfill({ contentType: 'text/css', body: '' });
@@ -162,8 +174,28 @@ const initialRows = [
       await page.screenshot({ path: path.join(screenshots, 'tower-dashboard-desktop.png'), fullPage: true, animations: 'disabled' });
     }
     await page.locator('[data-nav-target="System settings"]').first().click();
-    assert.equal(await page.locator('[data-monitoring-value="baseline.x"]').inputValue(), '0');
-    assert.equal(await page.locator('[data-monitoring-value="baseline.x"]').getAttribute('readonly'), '');
+    const xReference = page.locator('[data-monitoring-value="baseline.x"]');
+    const yReference = page.locator('[data-monitoring-value="baseline.y"]');
+    const zReference = page.locator('[data-monitoring-value="baseline.z"]');
+    const relativeWarning = page.locator('[data-monitoring-value="inclination.relativeWarning"]');
+    await page.waitForFunction(() => !document.querySelector('[data-monitoring-value="baseline.x"]').disabled);
+    assert.equal(await xReference.inputValue(), '0');
+    await xReference.fill('0.08');
+    await yReference.fill('0.14');
+    await zReference.fill('0.16');
+    await relativeWarning.fill('0.80');
+    await page.locator('#saveMonitoringSettings').click();
+    await page.waitForFunction(() => document.querySelector('#monitoringSettingsStatus').textContent.includes('Critical must exceed Warning'));
+    await relativeWarning.fill('0.35');
+    await page.locator('#saveMonitoringSettings').click();
+    await page.waitForFunction(() => document.querySelector('#monitoringSettingsStatus').textContent.includes('Settings saved for TWR-01'));
+    await page.locator('#monitoringTower').selectOption('TWR-02');
+    await page.waitForFunction(() => document.querySelector('[data-monitoring-value="baseline.x"]').value === '');
+    await page.locator('#monitoringTower').selectOption('TWR-01');
+    await page.waitForFunction(() => document.querySelector('[data-monitoring-value="baseline.x"]').value === '0.08');
+    if (screenshots) {
+      await page.screenshot({ path: path.join(screenshots, 'mpu6050-settings.png'), fullPage: true, animations: 'disabled' });
+    }
     await page.locator('#towerManagementId').fill('TWR-03');
     await page.locator('#towerManagementName').fill('Tower Smoke');
     await page.locator('#towerManagementLocation').fill('Test position');

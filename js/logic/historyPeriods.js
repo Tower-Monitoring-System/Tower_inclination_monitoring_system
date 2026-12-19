@@ -1,4 +1,5 @@
-import { GravityTilt } from "./gravityTilt.js?v=20261220.3";
+import { MonitoringSettings } from "./monitoringSettings.js";
+import { GravityTilt } from "./gravityTilt.js?v=20261220.4";
 
 export const MeasurementPeriods = (() => {
   const maximumGapMs = 90 * 60 * 1000;
@@ -63,20 +64,49 @@ export const MeasurementPeriods = (() => {
       zConvention: Number.isFinite(configuration.spatialTiltFrom) ? structural : unknown };
   }
 
+  function referenceScope(periods, towerId, timestamp) {
+    const period = periodAt(periods, towerId, timestamp);
+    if (period === ambiguous || period?.coordinateConvention === unknown) return null;
+    if (period) return JSON.stringify([period.firmware, period.coordinateConvention, period.effectiveFrom]);
+    // A settings revision cannot cross even a finished firmware or calibration period.
+    const previousEnd = (periods ?? []).reduce((latest, entry) =>
+      entry.towerId === towerId && entry.effectiveThrough !== null && entry.effectiveThrough < timestamp
+        ? Math.max(latest, entry.effectiveThrough) : latest, -1);
+    return "unprofiled:" + previousEnd;
+  }
+
+  function selectedSettings(configuration, timestamp, towerId, now = timestamp) {
+    const policy = policyAt({ timestamp }, configuration, now, towerId);
+    if (!configuration.settingsRevisions?.length) {
+      return { policy, baseline: policy.baseline, inclination: configuration.inclination };
+    }
+    const scope = referenceScope(configuration.measurementPeriods, towerId, timestamp);
+    const { reference, limits } = MonitoringSettings.at(configuration.settingsRevisions, timestamp, scope);
+    return {
+      policy,
+      reference,
+      baseline: reference?.baseline ?? policy.baseline ?? null,
+      inclination: limits ? { ...limits, criticalMultiplier: configuration.inclination?.criticalMultiplier ?? GravityTilt.defaults.criticalMultiplier }
+        : configuration.inclination
+    };
+  }
+
   function evaluate(reading, configuration, now, towerId) {
     if (!GravityTilt.isPlausibleTimestamp(reading?.timestamp, now)) return {};
-    const policy = policyAt(reading, configuration, now, towerId);
-    const angles = coordinateReading(reading, policy.coordinateConvention);
-    const baseline = coordinateReading(policy.baseline, policy.coordinateConvention);
+    const { policy, reference, baseline: selectedBaseline, inclination } =
+      selectedSettings(configuration, reading.timestamp, towerId, now);
+    const convention = reference && policy.coordinateConvention === unknown ? folded : policy.coordinateConvention;
+    const angles = coordinateReading(reading, convention);
+    const baseline = coordinateReading(selectedBaseline, convention);
     const frame = GravityTilt.referenceFrame(baseline);
     const currentVector = GravityTilt.gravity(angles);
     const orientation = GravityTilt.measureVector(currentVector, frame);
     return {
-      scope: policy.firmware ? policy : policy.coordinateConvention === unknown ? ambiguous : baseline,
+      scope: reference ?? (policy.firmware ? policy : convention === unknown ? ambiguous : baseline),
       orientation,
       currentVector,
       baselineVector: frame?.vertical ?? null,
-      assessment: configuration.inclination ? GravityTilt.assess(orientation, configuration.inclination) : null,
+      assessment: inclination ? GravityTilt.assess(orientation, inclination) : null,
       structuralTiltDegrees: policy.zConvention === structural
         ? GravityTilt.structuralTiltAt(reading, policy.effectiveFrom, now, policy.effectiveThrough) : null
     };
@@ -133,5 +163,5 @@ export const MeasurementPeriods = (() => {
     });
   }
 
-  return Object.freeze({ normalize, evaluate, archiveRevision, projectHistoricalReadings });
+  return Object.freeze({ normalize, evaluate, referenceScope, selectedSettings, archiveRevision, projectHistoricalReadings });
 })();

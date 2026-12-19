@@ -396,6 +396,18 @@
   padding-top: 24px;
 }
 
+#monitoringSettingsStatus,
+#settingsCurrentValues {
+  grid-column: 1 / -1;
+  margin: 0;
+  color: var(--muted);
+  font-size: 0.66rem;
+}
+
+#monitoringSettingsStatus:empty {
+  display: none;
+}
+
 .settings-calibration-actions button,
 .settings-footer button {
   min-height: 43px;

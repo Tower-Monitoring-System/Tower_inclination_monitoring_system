@@ -1,8 +1,8 @@
-import { STATION_STATUS } from "../core/constants.js?v=20261220.3";
-import { createAlertConfiguration } from "../core/settingsDefaults.js?v=20261220.3";
-import { GravityTilt } from "./gravityTilt.js?v=20261220.3";
+import { STATION_STATUS } from "../core/constants.js?v=20261220.4";
+import { createAlertConfiguration } from "../core/settingsDefaults.js?v=20261220.4";
+import { GravityTilt } from "./gravityTilt.js?v=20261220.4";
 
-import { MeasurementPeriods } from "./historyPeriods.js";
+import { MeasurementPeriods } from "./historyPeriods.js?v=20261220.4";
 
 const DIRECTION_LABELS = ["+X", "+X / +Y", "+Y", "−X / +Y", "−X", "−X / −Y", "−Y", "+X / −Y"];
 const VIETNAM_TIME = new Intl.DateTimeFormat("en-CA", {

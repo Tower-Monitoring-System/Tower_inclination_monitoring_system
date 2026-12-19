@@ -1,4 +1,6 @@
-import { SETTINGS_LIMITS, mergeSystemSettings } from "../core/settingsDefaults.js?v=20261220.3";
+import { SETTINGS_LIMITS, mergeSystemSettings } from "../core/settingsDefaults.js?v=20261220.4";
+
+import { MonitoringSettingsEditor } from "./monitoringSettingsEditor.js";
 
 function setNestedValue(target, path, value) {
   const [group, field] = path.split(".");
@@ -44,7 +46,7 @@ export class SettingsPage {
     this.window = options.windowRef || window;
     this.towerRegistry = options.towerRegistryService || null;
     this.onToast = typeof options.onToast === "function" ? options.onToast : () => {};
-    this.getMonitoring = options.getMonitoring ?? (() => null);
+    this.getSelectedTowerId = options.getSelectedTowerId ?? (() => "");
     this.onSaved = typeof options.onSaved === "function" ? options.onSaved : async () => {};
     this.abortController = new AbortController();
     this.active = false;
@@ -59,6 +61,10 @@ export class SettingsPage {
     this.draft = mergeSystemSettings(this.savedSettings);
     this.validation = this.service.validate(this.draft);
     this.elements = this.collectElements();
+    this.monitoringEditor = new MonitoringSettingsEditor(options.sensorDataService, this.document, this.abortController.signal, () => {
+      this.currentTilt = null;
+      this.renderCurrentValues();
+    });
 
     this.applyInputLimits();
     this.bindEvents();
@@ -162,6 +168,7 @@ export class SettingsPage {
 
   handleTowerRegistryState(state) {
     this.towerRegistryState = state;
+    this.monitoringEditor.updateTowers(state.towers);
     if (this.editingTowerId && !this.towerRegistry?.find(this.editingTowerId)) {
       this.resetTowerDraft();
     }
@@ -291,6 +298,7 @@ export class SettingsPage {
 
   open() {
     this.active = true;
+    this.monitoringEditor.open(this.towerRegistryState.towers, this.getSelectedTowerId());
     if (!this.isDirty()) {
       this.savedSettings = mergeSystemSettings(this.service.getSettings());
       this.draft = mergeSystemSettings(this.savedSettings);
@@ -301,6 +309,7 @@ export class SettingsPage {
 
   close() {
     this.active = false;
+    this.monitoringEditor.close();
     this.closeTowerDeleteConfirmation();
   }
 
@@ -431,7 +440,7 @@ export class SettingsPage {
   async readCurrentValues() {
     await this.runAction("read", async () => {
       try {
-        this.currentTilt = await this.service.readCurrentTilt();
+        this.currentTilt = await this.monitoringEditor.readCurrentTilt();
         this.renderCurrentValues();
         this.announce("Current MPU6050 values were read successfully.");
         this.onToast("Current MPU6050 values loaded.", "info");
@@ -506,7 +515,6 @@ export class SettingsPage {
       }
     });
     this.renderCurrentValues();
-    this.renderMonitoringConfiguration();
     this.renderValidation();
     this.renderActionState();
     this.renderTowerManagement();
@@ -519,16 +527,6 @@ export class SettingsPage {
     this.elements.currentValues.textContent = this.currentTilt
       ? `Sample read · X Roll ${formatTilt(this.currentTilt.x)}° · Y Pitch ${formatTilt(this.currentTilt.y)}° · Z Structural Tilt ${Number.isFinite(this.currentTilt.z) ? formatTilt(this.currentTilt.z) + "°" : "—"}`
       : "Read the latest sample to check the sensor values.";
-  }
-
-  renderMonitoringConfiguration() {
-    const monitoring = this.getMonitoring();
-    const fields = this.document.querySelectorAll("[data-monitoring-value]");
-    fields.forEach(field => {
-      const [group, key] = field.dataset.monitoringValue.split(".");
-      const value = monitoring?.[group]?.[key];
-      field.value = Number.isFinite(value) ? String(value) : "";
-    });
   }
 
   renderValidation() {
@@ -548,11 +546,12 @@ export class SettingsPage {
     this.elements.page?.classList.toggle("is-busy", busy);
     this.elements.loadingOverlay.hidden = !busy;
     this.elements.form.querySelectorAll("button, input, select").forEach((control) => {
-      if (control.readOnly || control.closest(".settings-confirm-dialog") || control.closest("[data-tower-management]")) {
+      if (control.readOnly || control.closest(".settings-confirm-dialog, [data-tower-management], [data-monitoring-editor]")) {
         return;
       }
       control.disabled = busy;
     });
+    this.elements.readButton.disabled = busy;
     this.elements.cancelButton.disabled = busy || !this.isDirty();
     this.elements.applyButton.disabled = busy || !this.isDirty() || !this.validation.valid;
     const applyLabel = this.elements.applyButton.querySelector("span");

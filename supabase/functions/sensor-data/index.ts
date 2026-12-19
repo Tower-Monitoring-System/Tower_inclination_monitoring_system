@@ -1,4 +1,5 @@
 import { createClient } from "npm:@supabase/supabase-js@2";
+import { MonitoringSettings } from "../_shared/monitoringSettings.js";
 
 type SensorRow = {
   Date: string;
@@ -20,6 +21,7 @@ const CACHE_MAX_ENTRIES = 4;
 const CACHE_MAX_BYTES = 8_000_000;
 const MAXIMUM_IN_FLIGHT_KEYS = 16;
 const ALLOWED_ROLES = new Set(["owner", "operator"]);
+type MonitoringWrite = { revision: number; changes: object; writeToken: string };
 type SensorDataResult = { body: string; status: number };
 type CachedResult = { result: SensorDataResult; expiresAt: number; bytes: number };
 // Isolate-local only. Authorization is checked afresh before either map is used.
@@ -92,7 +94,7 @@ async function readSensorData(cacheKey: string, appsScriptUrl: string, sharedSec
   const read = fetchSensorData(appsScriptUrl, sharedSecret, towerId).then((result) => {
     // Count UTF-16 storage conservatively; failed and oversized responses are never retained.
     const bytes = result.body.length * 2;
-    if (result.status === 200 && bytes <= CACHE_MAX_BYTES) {
+    if (inFlightReads.get(cacheKey) === read && result.status === 200 && bytes <= CACHE_MAX_BYTES) {
       removeCachedRead(cacheKey);
       while (successfulReads.size >= CACHE_MAX_ENTRIES || cachedBytes + bytes > CACHE_MAX_BYTES) {
         const oldestKey = successfulReads.keys().next().value;
@@ -276,7 +278,30 @@ Deno.serve(async (request) => {
   // Include all configuration that can change the source or authorization
   // context. Default-sheet reads and explicitly named towers stay separate.
   const cacheKey = JSON.stringify([supabaseUrl, serviceRoleKey, appsScriptUrl, sharedSecret, towerId]);
-  const result = await readSensorData(cacheKey, appsScriptUrl, sharedSecret, towerId);
+  let result: SensorDataResult;
+  if (requestPayload.action === "write-monitoring") {
+    const writeToken = Deno.env.get("SENSOR_MONITORING_WRITE_SECRET");
+    if (!writeToken || writeToken.length < 32 || writeToken === sharedSecret) {
+      return jsonResponse({ ok: false, error: "Settings editing is not configured." }, 503, corsOrigin);
+    }
+    const changes = MonitoringSettings.changes(requestPayload.changes);
+    const revision = requestPayload.revision;
+    if (!towerId || !changes || typeof revision !== "number" || !Number.isSafeInteger(revision) || revision < 0) {
+      return jsonResponse({ ok: false, error: "Select a tower and enter valid reference values and thresholds." }, 400, corsOrigin);
+    }
+    result = await fetchSensorData(appsScriptUrl, sharedSecret, towerId, { changes, revision, writeToken });
+    if (result.status === 200) {
+      // Discard both the selected and default snapshots. An earlier in-flight read must not repopulate them.
+      for (const key of [cacheKey, JSON.stringify([supabaseUrl, serviceRoleKey, appsScriptUrl, sharedSecret, ""])]) {
+        removeCachedRead(key);
+        inFlightReads.delete(key);
+      }
+    }
+  } else if (requestPayload.action === undefined) {
+    result = await readSensorData(cacheKey, appsScriptUrl, sharedSecret, towerId);
+  } else {
+    return jsonResponse({ ok: false, error: "Unsupported sensor data action." }, 400, corsOrigin);
+  }
   return new Response(result.body, { status: result.status, headers: responseHeaders(corsOrigin) });
 });
 
@@ -303,12 +328,14 @@ function normalizeMeasurementPeriods(value: unknown, towerId: unknown) {
 
 function normalizeMonitoring(value: unknown, towerId: unknown) {
   if (!value || typeof value !== "object") return null;
-  const { baseline, inclination, spatialTiltFrom, coordinateFrom, measurementPeriods } = value as {
+  const { baseline, inclination, spatialTiltFrom, coordinateFrom, measurementPeriods, settingsRevisions, settings } = value as {
     baseline?: Record<string, unknown> | null;
     inclination?: Record<string, unknown> | null;
     spatialTiltFrom?: unknown;
     coordinateFrom?: unknown;
     measurementPeriods?: unknown;
+    settingsRevisions?: unknown;
+    settings?: unknown;
   };
   const x = normalizeNumber(inclination?.x, 0.1, 90);
   const y = normalizeNumber(inclination?.y, 0.1, 90);
@@ -325,6 +352,8 @@ function normalizeMonitoring(value: unknown, towerId: unknown) {
   const from = normalizeNumber(spatialTiltFrom, 0, Number.MAX_SAFE_INTEGER);
   const xyFrom = normalizeNumber(coordinateFrom, 0, Number.MAX_SAFE_INTEGER);
   const periods = normalizeMeasurementPeriods(measurementPeriods, towerId);
+  const revisions = MonitoringSettings.revisions(settingsRevisions);
+  const editor = MonitoringSettings.editor(settings);
   return {
     baseline: baselineX === null || baselineY === null ? null : {
       x: baselineX, y: baselineY, ...(z === null ? {} : { z }),
@@ -333,11 +362,13 @@ function normalizeMonitoring(value: unknown, towerId: unknown) {
     inclination: validLimits ? { x, y, criticalMultiplier, relativeWarning, relativeCritical } : null,
     ...(from === null ? {} : { spatialTiltFrom: from }),
     ...(xyFrom === null ? {} : { coordinateFrom: xyFrom }),
-    ...(periods.length ? { measurementPeriods: periods } : {})
+    ...(periods.length ? { measurementPeriods: periods } : {}),
+    ...(revisions.length ? { settingsRevisions: revisions } : {}),
+    ...(editor ? { settings: editor } : {})
   };
 }
 
-async function fetchSensorData(appsScriptUrl: string, sharedSecret: string, towerId: string): Promise<SensorDataResult> {
+async function fetchSensorData(appsScriptUrl: string, sharedSecret: string, towerId: string, update?: MonitoringWrite): Promise<SensorDataResult> {
   const controller = new AbortController();
   const timeoutId = setTimeout(() => controller.abort(), UPSTREAM_TIMEOUT_MS);
   try {
@@ -347,7 +378,8 @@ async function fetchSensorData(appsScriptUrl: string, sharedSecret: string, towe
         Accept: "application/json",
         "Content-Type": "application/json"
       },
-      body: JSON.stringify(towerId ? { token: sharedSecret, towerId } : { token: sharedSecret }),
+      body: JSON.stringify(update ? { token: sharedSecret, towerId, action: "write-monitoring", ...update }
+        : towerId ? { token: sharedSecret, towerId } : { token: sharedSecret }),
       redirect: "follow",
       signal: controller.signal
     });
@@ -372,15 +404,26 @@ async function fetchSensorData(appsScriptUrl: string, sharedSecret: string, towe
       data?: unknown;
       error?: unknown;
       errorCode?: unknown;
-      meta?: { towerId?: unknown; truncated?: unknown; monitoring?: unknown };
+      meta?: { action?: unknown; towerId?: unknown; truncated?: unknown; monitoring?: unknown };
     };
     if (!payload || payload.ok !== true) {
       const errorCode = typeof payload?.errorCode === "string" ? payload.errorCode : "UPSTREAM_ERROR";
       const upstreamMessage = typeof payload?.error === "string" && payload.error.length <= 220
         ? payload.error
         : "Sensor data source returned an invalid response.";
-      const status = errorCode === "SHEET_NOT_FOUND" ? 404 : errorCode === "INVALID_TOWER_ID" ? 400 : 502;
+      const status = errorCode === "SHEET_NOT_FOUND" ? 404
+        : ["INVALID_TOWER_ID", "INVALID_SETTINGS"].includes(errorCode) ? 400
+        : errorCode === "SETTINGS_CONFLICT" ? 409
+        : ["BUSY", "SETTINGS_UNAVAILABLE", "UNAUTHORIZED"].includes(errorCode) && update ? 503 : 502;
       return sensorDataResult({ ok: false, error: upstreamMessage, errorCode }, status);
+    }
+    if (update) {
+      const monitoring = normalizeMonitoring(payload.meta?.monitoring, payload.meta?.towerId);
+      if (payload.meta?.action !== "write-monitoring" || payload.meta.towerId !== towerId ||
+          monitoring?.settings?.revision !== update.revision + 1) {
+        return sensorDataResult({ ok: false, error: "Apps Script did not confirm the settings update." }, 502);
+      }
+      return sensorDataResult({ ok: true, meta: { action: "write-monitoring", towerId, monitoring } }, 200);
     }
     if (!Array.isArray(payload.data)) {
       return sensorDataResult({ ok: false, error: "Sensor data source returned an invalid response." }, 502);

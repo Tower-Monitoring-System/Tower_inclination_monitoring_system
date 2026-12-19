@@ -289,3 +289,32 @@ test('stale readings stay in history and active alerts expire without a syntheti
   assert.equal(p.alertsPage.alerts[0].status, 'stale');
   assert.equal(p.alertsPage.alerts[0].resolvedAt, null);
 });
+
+test('publishing saved settings preserves telemetry and does not roll back during a late poll', async t => {
+  const config = { ...monitoring, settings: { writeEnabled: true, revision: 1, baseline: { x: .08, y: .14, z: .16 } } };
+  let reads = 0;
+  let complete;
+  const h = await harness((_url, options) => {
+    const request = JSON.parse(options.body);
+    if (request.action === 'write-monitoring') {
+      return { ok: true, status: 200, async json() {
+        return { ok: true, meta: { action: request.action, towerId: request.towerId, monitoring: config } };
+      } };
+    }
+    if (++reads === 1) return response();
+    return new Promise(resolve => { complete = resolve; });
+  });
+  t.after(() => h.service.destroy());
+  const initial = await h.service.fetchReadings({ towerId: 'TWR-01' });
+  const pending = h.service.fetchReadings({ towerId: 'TWR-01', force: true });
+  await flush();
+  const updated = await h.service.saveMonitoringSettings('TWR-01', { baseline: config.settings.baseline }, 0);
+  assert.equal(updated.settings.revision, 1);
+  const cached = await h.service.fetchReadings({ towerId: 'TWR-01' });
+  assert.equal(cached.readings, initial.readings);
+  assert.equal(cached.meta.monitoring.settings.revision, 1);
+  complete(response([row('10:08:40', 3)]));
+  const afterRead = await pending;
+  assert.equal(afterRead.readings[0].x, 3);
+  assert.equal(afterRead.meta.monitoring.settings.revision, 1);
+});

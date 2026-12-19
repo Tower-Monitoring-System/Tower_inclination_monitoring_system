@@ -13,7 +13,7 @@
   <link rel="stylesheet" href="./css/list.css?v=20260824.6" />
   <link rel="stylesheet" href="./css/alerts.css?v=20260824.3" />
   <link rel="stylesheet" href="./css/towers.css?v=20261220.3" />
-  <link rel="stylesheet" href="./css/settings.css?v=20260827.1" />
+  <link rel="stylesheet" href="./css/settings.css?v=20261220.4" />
 </head>
 <body class="dashboard-loading" data-page="dashboard">
   <a class="skip-link" href="#dashboardContent">Skip to dashboard content</a>
@@ -564,7 +564,7 @@
           <h1 class="sr-only" id="settingsPageTitle">System Settings</h1>
           <form class="settings-layout" id="systemSettingsForm" novalidate>
             <div class="settings-left-column">
-              <article class="settings-card settings-calibration-card">
+              <article class="settings-card settings-calibration-card" data-monitoring-editor>
                 <header class="settings-card-header">
                   <div>
                     <h2>MPU6050 Reference</h2>
@@ -572,23 +572,27 @@
                   <span class="settings-card-icon" aria-hidden="true"><svg><use href="#icon-settings"></use></svg></span>
                 </header>
 
+              <label class="settings-field" for="monitoringTower">
+                <span>Tower</span>
+                <select id="monitoringTower" disabled><option value="">Select a tower</option></select>
+              </label>
               <section class="settings-section" aria-labelledby="settingsInitialReferenceTitle">
                 <div class="settings-section-heading">
                   <h3 id="settingsInitialReferenceTitle">Initial Reference (°)</h3>
-                  <p>Confirmed reference from Apps Script.</p>
+                  <p>Use the reference angles verified at the selected tower. Saved changes apply to new samples.</p>
                 </div>
                 <div class="settings-axis-grid">
                   <label class="settings-field">
                     <span>Initial X Roll (°)</span>
-                    <input type="number" data-monitoring-value="baseline.x" readonly placeholder="Unavailable" />
+                    <input type="number" data-monitoring-value="baseline.x" step="any" disabled placeholder="Unavailable" />
                   </label>
                   <label class="settings-field">
                     <span>Initial Y Pitch (°)</span>
-                    <input type="number" data-monitoring-value="baseline.y" readonly placeholder="Unavailable" />
+                    <input type="number" data-monitoring-value="baseline.y" step="any" disabled placeholder="Unavailable" />
                   </label>
                   <label class="settings-field">
                     <span>Initial Z Structural Tilt (°)</span>
-                    <input type="number" data-monitoring-value="baseline.z" readonly placeholder="Unavailable" />
+                    <input type="number" data-monitoring-value="baseline.z" step="any" disabled placeholder="Unavailable" />
                   </label>
                 </div>
               </section>
@@ -596,24 +600,24 @@
               <section class="settings-section settings-threshold-section" aria-labelledby="settingsTiltThresholdTitle">
                 <div class="settings-section-heading">
                   <h3 id="settingsTiltThresholdTitle">Tilt Thresholds (°)</h3>
-                  <p>Warning limits from Apps Script.</p>
+                  <p>Inclination limits for the selected tower.</p>
                 </div>
                 <div class="settings-axis-grid">
                   <label class="settings-field">
                     <span>X Roll Warning (°)</span>
-                    <input type="number" data-monitoring-value="inclination.x" readonly placeholder="Unavailable" />
+                    <input type="number" data-monitoring-value="inclination.x" step="any" disabled placeholder="Unavailable" />
                   </label>
                   <label class="settings-field">
                     <span>Y Pitch Warning (°)</span>
-                    <input type="number" data-monitoring-value="inclination.y" readonly placeholder="Unavailable" />
+                    <input type="number" data-monitoring-value="inclination.y" step="any" disabled placeholder="Unavailable" />
                   </label>
                   <label class="settings-field">
                     <span>Relative Tilt Warning (°)</span>
-                    <input type="number" data-monitoring-value="inclination.relativeWarning" readonly placeholder="Unavailable" />
+                    <input type="number" data-monitoring-value="inclination.relativeWarning" step="any" disabled placeholder="Unavailable" />
                   </label>
                   <label class="settings-field">
                     <span>Relative Tilt Critical (°)</span>
-                    <input type="number" data-monitoring-value="inclination.relativeCritical" readonly placeholder="Unavailable" />
+                    <input type="number" data-monitoring-value="inclination.relativeCritical" step="any" disabled placeholder="Unavailable" />
                   </label>
                 </div>
               </section>
@@ -622,7 +626,10 @@
                 <button class="secondary-button" id="settingsReadValues" type="button">
                   <svg aria-hidden="true"><use href="#icon-refresh"></use></svg><span>Read current values</span>
                 </button>
+                <button class="secondary-button" id="reloadMonitoringSettings" type="button" disabled>Reload settings</button>
+                <button class="primary-button" id="saveMonitoringSettings" type="button" disabled>Save MPU6050 settings</button>
                 <p id="settingsCurrentValues" aria-live="polite"></p>
+                <p id="monitoringSettingsStatus" role="status"></p>
               </div>
               </article>
             </div>
@@ -722,6 +729,6 @@
     <span id="dashboardToastMessage"></span>
   </div>
 
-  <script type="module" src="./js/app.js?v=20261220.3"></script>
+  <script type="module" src="./js/app.js?v=20261220.4"></script>
 </body>
 </html>

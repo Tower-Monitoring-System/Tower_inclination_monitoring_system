@@ -10,7 +10,7 @@ function sample(index, x = 1) {
   const timestamp = new Date(Date.UTC(2026, 0, 1) + index * 60_000).toISOString();
   return [timestamp.slice(0, 10), timestamp.slice(11, 19), x, 0, 0, 13.2];
 }
-function harness(rows, sheetHeaders = headers) {
+function harness(rows, sheetHeaders = headers, writable = false) {
   const ranges = [];
   let opens = 0;
   const properties = { SENSOR_DATA_SHARED_SECRET: 'secret', SENSOR_SHEET_ID: 'sheet', SENSOR_SHEET_NAME: 'TWR-01' };
@@ -26,7 +26,7 @@ function harness(rows, sheetHeaders = headers) {
   };
   const context = vm.createContext({
     console: { error() {}, log() {}, warn() {} },
-    PropertiesService: { getScriptProperties: () => ({ getProperty: name => properties[name] || null, getProperties: () => ({ ...properties }) }) },
+    PropertiesService: { getScriptProperties: () => ({ getProperty: name => properties[name] || null, getProperties: () => ({ ...properties }), setProperty: (name, value) => { properties[name] = value; } }) },
     SpreadsheetApp: { openById(id) {
       opens++;
       assert.equal(id, 'sheet');
@@ -44,11 +44,14 @@ function harness(rows, sheetHeaders = headers) {
       setMimeType() { return this; }, getContent: () => content
     }) },
     UrlFetchApp: { fetch() { throw new Error('Read requests must never send email'); } },
-    LockService: { getScriptLock() { throw new Error('Read requests must not acquire the ingestion lock'); } }
+    LockService: { getScriptLock() {
+      if (!writable) throw new Error('Read requests must not acquire the ingestion lock');
+      return { tryLock: () => true, releaseLock() {} };
+    } }
   });
   vm.runInContext(source, context, { filename: 'Code.gs' });
   return {
-    ranges, properties, get opens() { return opens; },
+    ranges, properties, context, get opens() { return opens; },
     read(payload = { token: 'secret', towerId: 'TWR-01' }) {
       return JSON.parse(context.doPost({ postData: { contents: JSON.stringify(payload) } }).getContent());
     }
@@ -179,4 +182,39 @@ test('authorized reads expose the confirmed baseline and export distinct start t
   assert.equal(h.read().meta.monitoring.inclination.relativeWarning, 0.6);
   h.properties.SENSOR_SPATIAL_TILT_FROM = '2026-02-30T07:00:00+07:00';
   assert.equal(h.read().meta.monitoring.spatialTiltFrom, undefined);
+});
+
+test("authorized reference and threshold edits use a revision and take effect on new samples only", () => {
+  const h = harness([sample(1)], headers, true);
+  const writeToken = "mock-private-write-secret-for-tests-0001";
+  Object.assign(h.properties, {
+    SENSOR_MONITORING_WRITE_SECRET: writeToken, ALERT_BASELINE_CONFIRMED: "true",
+    ALERT_INITIAL_X: "1", ALERT_INITIAL_Y: "2", ALERT_BASELINE_EFFECTIVE_FROM: "2026-10-01T00:00:00+07:00"
+  });
+  const patch = { token: 'secret', towerId: "TWR-01", action: "write-monitoring", revision: 0,
+    changes: { baseline: { x: 2, y: 2, z: 3 }, inclination: { x: .3, y: .35, relativeWarning: .4, relativeCritical: .6 } } };
+  assert.equal(h.read().meta.monitoring.settings.revision, 0);
+  assert.equal(h.read({ ...patch, writeToken: 'secret' }).errorCode, 'UNAUTHORIZED');
+  const invalid = { ...patch.changes, baseline: { x: 2 } };
+  assert.equal(h.read({ ...patch, writeToken, changes: invalid }).errorCode, 'INVALID_SETTINGS');
+  const saved = h.read({ ...patch, writeToken });
+  assert.equal(saved.meta.action, 'write-monitoring');
+  assert.equal(saved.meta.monitoring.settings.revision, 1);
+  assert.deepEqual(saved.meta.monitoring.settings.baseline, patch.changes.baseline);
+  assert.deepEqual(saved.meta.monitoring.settings.inclination, { ...patch.changes.inclination, criticalMultiplier: 1.5 });
+  assert.equal(h.read({ ...patch, writeToken }).errorCode, 'SETTINGS_CONFLICT');
+  const monitoring = h.read().meta.monitoring;
+  const [change] = monitoring.settingsRevisions;
+  assert.deepEqual(monitoring.measurementPeriods[0].baseline, { x: .08, y: .14, z: .16 });
+  assert.equal(h.properties.ALERT_INITIAL_X, '1');
+  assert.equal(h.read({ ...patch, writeToken, towerId: 'TWR-02' }).errorCode, 'SHEET_NOT_FOUND');
+  Object.assign(h.context, { monitoring, from: change.effectiveFrom });
+  const [old, next] = JSON.parse(vm.runInContext(
+    `JSON.stringify([from - 1000, from].map(timestamp =>
+      MeasurementPeriods.evaluate({ x: 2, y: 2, timestamp }, monitoring, from, 'TWR-01')))`, h.context));
+  assert.ok(old.orientation.relativeTiltDegrees > .99);
+  assert.equal(old.assessment.threshold, .5);
+  assert.equal(next.orientation.relativeTiltDegrees, 0);
+  assert.equal(next.assessment.threshold, .3);
+  assert.equal(h.read().data[0].X, 1);
 });

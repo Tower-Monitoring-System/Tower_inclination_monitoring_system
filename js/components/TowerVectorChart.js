@@ -1,4 +1,4 @@
-import { CHART_CONSTANTS } from "../core/constants.js?v=20261220.3";
+import { CHART_CONSTANTS } from "../core/constants.js?v=20261220.4";
 
 const COLORS = Object.freeze({
   x: "#176ff2",

@@ -1,0 +1,152 @@
+import { GravityTilt } from "../logic/gravityTilt.js?v=20261220.4";
+import { MeasurementPeriods } from "../logic/historyPeriods.js?v=20261220.4";
+import { MonitoringSettings } from "../logic/monitoringSettings.js";
+import { renderTowerSelect, resolveSelectedTowerId } from "../logic/towerSelection.js";
+
+export class MonitoringSettingsEditor {
+  constructor(service, documentRef, signal, onTowerChange) {
+    this.service = service;
+    this.fields = [...documentRef.querySelectorAll("[data-monitoring-value]")];
+    this.document = documentRef;
+    this.towerSelect = documentRef.getElementById("monitoringTower");
+    this.saveButton = documentRef.getElementById("saveMonitoringSettings");
+    this.reloadButton = documentRef.getElementById("reloadMonitoringSettings");
+    this.status = documentRef.getElementById("monitoringSettingsStatus");
+    this.towerId = "";
+    this.busy = false;
+    this.dirty = false;
+    this.onTowerChange = onTowerChange;
+    this.towerSelect.addEventListener("change", () => this.select(this.towerSelect.value), { signal });
+    this.fields.forEach(field => field.addEventListener("input", () => {
+      this.dirty = Boolean(this.edits());
+      this.status.textContent = "";
+      this.updateControls();
+    }, { signal }));
+    this.saveButton.addEventListener("click", () => void this.save(), { signal });
+    this.reloadButton.addEventListener("click", () => void this.reload(), { signal });
+  }
+
+  open(towers, preferred) {
+    this.active = true;
+    this.updateTowers(towers, preferred);
+  }
+
+  close() {
+    this.active = false;
+    this.unsubscribe?.();
+    this.unsubscribe = null;
+  }
+
+  updateTowers(towers, preferred) {
+    this.towers = towers;
+    if (!this.active || this.busy) return;
+    const id = resolveSelectedTowerId(towers, this.towerId || preferred);
+    renderTowerSelect(this.document, this.towerSelect, towers, id);
+    if (id !== this.towerId || !this.unsubscribe) this.select(id);
+  }
+
+  select(towerId) {
+    this.unsubscribe?.();
+    this.unsubscribe = null;
+    if (towerId !== this.towerId) this.onTowerChange();
+    this.towerId = towerId;
+    this.dirty = false;
+    this.loadSnapshot(null);
+    this.status.textContent = towerId ? "Loading settings…" : "Select a tower to configure its reference.";
+    if (!towerId) return;
+    this.unsubscribe = this.service.subscribe(towerId, ({ result, error }) => {
+      if (this.towerId !== towerId || this.busy) return;
+      if (error && !result && !this.dirty) {
+        this.status.textContent = error.message;
+      } else if (result && !this.dirty) {
+        this.loadSnapshot(result.meta.monitoring);
+      }
+    });
+  }
+
+  loadSnapshot(monitoring) {
+    this.settings = monitoring?.settings ?? null;
+    for (const field of this.fields) {
+      const [group, axis] = field.dataset.monitoringValue.split(".");
+      field.value = (this.settings ?? monitoring)?.[group]?.[axis] ?? "";
+    }
+    this.status.textContent = this.settings?.writeEnabled ? "" : "Settings editing is unavailable on the server.";
+    this.updateControls();
+  }
+
+  edits() {
+    if (!this.settings?.writeEnabled) return null;
+    const draft = {};
+    const changedGroups = new Set();
+    for (const field of this.fields) {
+      const [group, axis] = field.dataset.monitoringValue.split(".");
+      const value = field.validity.badInput ? NaN : field.value === "" ? null : field.valueAsNumber;
+      (draft[group] ??= {})[axis] = value;
+      if (value !== (this.settings[group]?.[axis] ?? null)) changedGroups.add(group);
+    }
+    return changedGroups.size ? Object.fromEntries([...changedGroups].map(group => [group, draft[group]])) : null;
+  }
+
+  updateControls() {
+    this.fields.forEach(field => { field.disabled = this.busy || !this.settings?.writeEnabled; });
+    this.saveButton.disabled = this.busy || !this.settings?.writeEnabled || !this.dirty;
+    this.reloadButton.disabled = this.busy || !this.towerId;
+    this.towerSelect.disabled = this.busy || !this.towerId;
+  }
+
+  async reload() {
+    if (!this.towerId || this.busy) return;
+    this.busy = true;
+    this.updateControls();
+    try {
+      const data = await this.service.fetchReadings({ towerId: this.towerId, force: true });
+      this.dirty = false;
+      this.loadSnapshot(data.meta.monitoring);
+    } catch (error) {
+      this.status.textContent = error.message;
+    } finally {
+      this.busy = false;
+      if (this.active && !this.unsubscribe) this.updateTowers(this.towers);
+      this.updateControls();
+    }
+  }
+
+  async save() {
+    if (this.busy || !this.dirty) return;
+    const edits = this.edits();
+    const changes = MonitoringSettings.changes(edits);
+    if (!changes) {
+      this.status.textContent = "Enter X and Y together in the valid range. Z may be blank. Critical must exceed Warning.";
+      return;
+    }
+
+    this.busy = true;
+    this.status.textContent = "Saving settings…";
+    this.updateControls();
+    try {
+      const monitoring = await this.service.saveMonitoringSettings(this.towerId, changes, this.settings.revision);
+      this.dirty = false;
+      this.loadSnapshot(monitoring);
+      this.status.textContent = "Settings saved for " + this.towerId + ". They apply from the next second.";
+    } catch (error) {
+      this.status.textContent = error.message;
+    } finally {
+      this.busy = false;
+      if (this.active && !this.unsubscribe) this.updateTowers(this.towers);
+      this.updateControls();
+    }
+  }
+
+  async readCurrentTilt() {
+    const towerId = this.towerId;
+    if (!towerId) throw new Error("Select a tower.");
+    const { readings, meta } = await this.service.fetchReadings({ towerId });
+    const now = Date.now();
+    const reading = readings.reduce((latest, value) =>
+      GravityTilt.isFresh(value.timestamp, now) && (!latest || value.timestamp >= latest.timestamp) ? value : latest, null);
+    if (!reading || towerId !== this.towerId) throw new Error("No recent MPU6050 reading.");
+    const configuration = meta.monitoring ?? {};
+    const value = MeasurementPeriods.evaluate(reading, configuration, now, towerId);
+    return { x: reading.x, y: reading.y, z: value.structuralTiltDegrees };
+  }
+}
