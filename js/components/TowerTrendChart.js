@@ -26,6 +26,14 @@ const AXIS_TIME = new Intl.DateTimeFormat("en-US", {
   hourCycle: "h23"
 });
 
+const AXIS_TIME_SECONDS = new Intl.DateTimeFormat("en-US", {
+  timeZone: "Asia/Ho_Chi_Minh",
+  hour: "2-digit",
+  minute: "2-digit",
+  second: "2-digit",
+  hourCycle: "h23"
+});
+
 const AXIS_DATE = new Intl.DateTimeFormat("en-US", {
   timeZone: "Asia/Ho_Chi_Minh",
   month: "2-digit",
@@ -33,17 +41,25 @@ const AXIS_DATE = new Intl.DateTimeFormat("en-US", {
 });
 
 function roundedRange(readings) {
-  const values = readings.flatMap((reading) => [reading.x, reading.y, 0]);
-  const minimum = Math.min(...values);
-  const maximum = Math.max(...values);
-  const span = Math.max(0.5, maximum - minimum);
-  const padding = Math.max(0.2, span * 0.12);
-  const step = span > 40 ? 20 : span > 15 ? 10 : span > 5 ? 2 : span > 1.5 ? 0.5 : 0.2;
-  const rangeMinimum = Math.floor((minimum - padding) / step) * step;
-  const rangeMaximum = Math.ceil((maximum + padding) / step) * step;
-  return rangeMinimum === rangeMaximum
-    ? { minimum: rangeMinimum - step, maximum: rangeMaximum + step }
-    : { minimum: rangeMinimum, maximum: rangeMaximum };
+  let minimum = 0;
+  let maximum = 0;
+  for (const { x, y } of readings) {
+    minimum = Math.min(minimum, x, y);
+    maximum = Math.max(maximum, x, y);
+  }
+  const span = maximum - minimum;
+  const padding = Math.max(0.02, span * 0.1);
+  const targetStep = (span + padding * 2) / 5;
+  const exponent = Math.floor(Math.log10(targetStep));
+  const magnitude = 10 ** exponent;
+  const factor = [1, 2, 2.5, 5, 10].find(candidate => candidate * magnitude >= targetStep) ?? 10;
+  const step = factor * magnitude;
+  return {
+    step,
+    firstTick: minimum === 0 && maximum > 0 ? 0 : Math.floor((minimum - padding) / step),
+    lastTick: maximum === 0 && minimum < 0 ? 0 : Math.ceil((maximum + padding) / step),
+    decimals: Math.max(0, -exponent + (factor === 2.5 ? 1 : 0))
+  };
 }
 
 function readingsSignature(readings) {
@@ -168,54 +184,46 @@ export class TowerTrendChart {
 
   drawChart(width, height) {
     const context = this.context;
-    const padding = { left: 52, right: 18, top: 24, bottom: 42 };
+    const padding = { left: 51, right: 18, top: 24, bottom: 39 };
     const chartWidth = Math.max(1, width - padding.left - padding.right);
     const chartHeight = Math.max(1, height - padding.top - padding.bottom);
-    const range = roundedRange(this.readings);
-    const ySpan = range.maximum - range.minimum;
+    const { step, firstTick, lastTick, decimals } = roundedRange(this.readings);
+    const ySpan = (lastTick - firstTick) * step;
     const firstTimestamp = this.readings[0].timestamp;
-    const duration = this.readings.at(-1).timestamp - firstTimestamp;
+    const lastTimestamp = this.readings.at(-1).timestamp;
+    const duration = lastTimestamp - firstTimestamp;
     const timeToX = timestamp => padding.left + (duration ? (timestamp - firstTimestamp) / duration * chartWidth : chartWidth / 2);
     const xAt = index => timeToX(this.readings[index].timestamp);
-    const yAt = (value) => padding.top + ((range.maximum - value) / ySpan) * chartHeight;
+    const yAt = (value) => padding.top + ((lastTick * step - value) / ySpan) * chartHeight;
     this.metrics = { padding, chartWidth, chartHeight, xAt, firstTimestamp, duration };
 
-    context.font = '10px Inter, "Segoe UI", sans-serif';
+    context.font = '11px Inter, "Segoe UI", sans-serif';
     context.textBaseline = "middle";
-    for (let index = 0; index <= 5; index += 1) {
-      const value = range.maximum - (ySpan * index) / 5;
-      const y = padding.top + (chartHeight * index) / 5;
+    for (let tick = firstTick; tick <= lastTick; tick += 1) {
+      const value = tick * step;
+      const y = yAt(value);
       context.beginPath();
-      context.strokeStyle = "#e7edf4";
+      context.strokeStyle = tick === 0 ? "#9eafc1" : "#e3ebf4";
       context.lineWidth = 1;
-      context.setLineDash(index === 5 ? [] : [4, 4]);
       context.moveTo(padding.left, y);
       context.lineTo(width - padding.right, y);
       context.stroke();
-      context.setLineDash([]);
-      context.fillStyle = "#728198";
+      context.fillStyle = "#536781";
       context.textAlign = "right";
-      context.fillText(`${value.toFixed(Math.abs(value) < 10 ? 1 : 0)}°`, padding.left - 9, y);
+      context.fillText(`${value.toFixed(decimals)}°`, padding.left - 9, y);
     }
 
-    const labelCount = Math.min(6, this.readings.length);
+    const labelCount = duration ? Math.min(this.readings.length, clamp(Math.floor(chartWidth / 66) + 1, 2, 6)) : 1;
+    const sameDay = duration < 86_400_000 && AXIS_DATE.format(firstTimestamp) === AXIS_DATE.format(lastTimestamp);
+    const timeFormat = duration < 5 * 60_000 ? AXIS_TIME_SECONDS : AXIS_TIME;
+    const axisFormat = this.period === "day" || sameDay ? timeFormat : AXIS_DATE;
     for (let index = 0; index < labelCount; index += 1) {
       const timestamp = firstTimestamp + (index / Math.max(1, labelCount - 1)) * duration;
       const x = timeToX(timestamp);
-      const date = new Date(timestamp);
-      const label = this.period === "day" ? AXIS_TIME.format(date) : AXIS_DATE.format(date);
-      context.fillStyle = "#728198";
-      context.textAlign = index === 0 ? "left" : index === labelCount - 1 ? "right" : "center";
-      context.fillText(label, x, height - 16);
-    }
-
-    const zeroY = yAt(0);
-    if (zeroY >= padding.top && zeroY <= height - padding.bottom) {
-      context.beginPath();
-      context.strokeStyle = "rgba(69, 86, 107, 0.35)";
-      context.moveTo(padding.left, zeroY);
-      context.lineTo(width - padding.right, zeroY);
-      context.stroke();
+      const label = axisFormat.format(timestamp);
+      context.fillStyle = "#536781";
+      context.textAlign = labelCount > 1 && index === labelCount - 1 ? "right" : "center";
+      context.fillText(label, x, height - 17);
     }
 
     if (this.hoverIndex !== null) {
@@ -328,9 +336,10 @@ export class TowerTrendChart {
     this.tooltip.replaceChildren(fragment);
     this.tooltip.classList.add("is-visible");
     const container = this.canvas.parentElement;
-    const left = pointerX + 185 > container.clientWidth ? pointerX - 175 : pointerX + 12;
-    const top = clamp(pointerY - 38, 8, Math.max(8, container.clientHeight - 118));
-    this.tooltip.style.left = `${Math.max(6, left)}px`;
+    const { offsetWidth: width, offsetHeight: height } = this.tooltip;
+    const left = pointerX + width + 20 > container.clientWidth ? pointerX - width - 12 : pointerX + 12;
+    const top = clamp(pointerY - height / 2, 8, Math.max(8, container.clientHeight - height - 8));
+    this.tooltip.style.left = `${clamp(left, 8, Math.max(8, container.clientWidth - width - 8))}px`;
     this.tooltip.style.top = `${top}px`;
   }
 

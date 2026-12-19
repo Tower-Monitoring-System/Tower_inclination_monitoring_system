@@ -33,6 +33,38 @@ const initialRows = [
   { Date: '2026-10-07', Time: '10:08:30', X: 2.84, Y: 3.82, Z: 4.76, Battery: 13.41 }
 ];
 
+async function assertStableTowerCharts(page) {
+  const layouts = await page.evaluate(async () => {
+    const canvases = ['towerTrendCanvas', 'towerVectorCanvas'].map(id => document.getElementById(id));
+    const layouts = [];
+    for (let frame = 0; frame < 12; frame += 1) {
+      await new Promise(resolve => requestAnimationFrame(resolve));
+      const layout = canvases.map(canvas => {
+        const plot = canvas.getBoundingClientRect();
+        const card = canvas.closest('.tower-chart-card').getBoundingClientRect();
+        return { height: plot.height, cardHeight: card.height, bitmapHeight: canvas.height,
+          contained: plot.top >= card.top && plot.bottom <= card.bottom
+            && plot.left >= card.left && plot.right <= card.right };
+      });
+      layouts.push(layout);
+      if (layout.some(({ cardHeight }) => cardHeight > 720)) break;
+    }
+    return layouts;
+  });
+  for (const layout of layouts) {
+    for (const { height, cardHeight, contained } of layout) {
+      assert.ok(height >= 240 && cardHeight <= 720 && contained, `Unbounded or clipped chart: ${JSON.stringify(layout)}`);
+    }
+  }
+  const [firstLayout] = layouts;
+  const lastLayout = layouts.at(-1);
+  for (const [index, { height, cardHeight, bitmapHeight }] of lastLayout.entries()) {
+    assert.equal(height, firstLayout[index].height, 'plot height must remain stable across render frames');
+    assert.equal(cardHeight, firstLayout[index].cardHeight, 'card height must remain stable across render frames');
+    assert.equal(bitmapHeight, Math.floor(height * 1.5), 'high-DPI bitmap must match the CSS plot');
+  }
+}
+
 (async () => {
   const server = http.createServer(async (request, response) => {
     const file = path.resolve(root, '.' + new URL(request.url, 'http://localhost').pathname);
@@ -67,7 +99,7 @@ const initialRows = [
     await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
     const origin = `http://127.0.0.1:${server.address().port}`;
     browser = await chromium.launch({ headless: true, executablePath: process.argv[3] || undefined });
-    const context = await browser.newContext({ viewport: { width: 1440, height: 1080 }, timezoneId: 'UTC', locale: 'en-GB' });
+    const context = await browser.newContext({ viewport: { width: 1440, height: 1080 }, deviceScaleFactor: 1.5, timezoneId: 'UTC', locale: 'en-GB' });
     await context.addInitScript(() => {
       const fillText = CanvasRenderingContext2D.prototype.fillText;
       const arc = CanvasRenderingContext2D.prototype.arc;
@@ -162,6 +194,7 @@ const initialRows = [
     }
     releaseInitial();
     await page.waitForFunction(() => document.querySelector('#towerCurrentX')?.textContent === '2.84°');
+    await assertStableTowerCharts(page);
     assert.equal(calls.length, 1, 'first load and navigation must share one source request');
     assert.equal(await page.locator('#towerSelectedStatus').textContent(), 'Critical');
     assert.equal(await page.locator('#towerTiltAssessment').textContent(), 'Critical');
@@ -268,13 +301,13 @@ const initialRows = [
       await new Promise(resolve => requestAnimationFrame(resolve));
       return { pivot: window.orientationPivot, height: window.orientationPivot.y - window.orientationZLabel - 7 };
     });
-    assert.equal(await controls.locator('output').textContent(), '100%');
+    assert.equal(await controls.locator('output').textContent(), '120%');
     const normal = await canvasFrame();
-    for (let step = 0; step < 5; step++) await zoomIn.click();
+    for (let step = 0; step < 3; step++) await zoomIn.click();
     assert.equal(await zoomIn.isDisabled(), true);
     assert.equal(await controls.locator('output').textContent(), '150%');
     const zoomed = await canvasFrame();
-    assert.ok(Math.abs(zoomed.height / normal.height - 1.5) < 0.001);
+    assert.ok(Math.abs(zoomed.height / normal.height - 150 / 120) < 0.001);
 
     await vectorCanvas.scrollIntoViewIfNeeded();
     const bounds = await vectorCanvas.boundingBox();
@@ -301,15 +334,31 @@ const initialRows = [
       await page.locator('.vector-card').screenshot({ path: path.join(screenshots, 'tower-orientation-fitted.png') });
     }
     await controls.getByRole('button', { name: 'Reset orientation view' }).click();
-    assert.match(await vectorCanvas.getAttribute('aria-label'), /View 325 degrees.*Zoom 100 percent/);
+    assert.match(await vectorCanvas.getAttribute('aria-label'), /View 325 degrees.*Zoom 120 percent/);
     await vectorCanvas.dispatchEvent('wheel', { deltaY: -80, cancelable: true });
-    assert.equal(await controls.locator('output').textContent(), '110%');
+    assert.equal(await controls.locator('output').textContent(), '130%');
     await vectorCanvas.press('Minus');
-    assert.equal(await controls.locator('output').textContent(), '100%');
+    assert.equal(await controls.locator('output').textContent(), '120%');
+    await page.setViewportSize({ width: 1920, height: 900 });
+    await assertStableTowerCharts(page);
+    const trendCanvas = page.locator('#towerTrendCanvas');
+    await trendCanvas.focus();
+    await trendCanvas.press('ArrowLeft');
+    const tooltip = page.locator('#towerTrendTooltip');
+    await tooltip.locator('strong').waitFor({ state: 'visible' });
+    assert.match(await tooltip.textContent(), /2\.84°.*3\.82°/);
+    assert.ok(await tooltip.evaluate(element => {
+      const rect = element.getBoundingClientRect();
+      const plot = element.parentElement.getBoundingClientRect();
+      return rect.top >= plot.top && rect.bottom <= plot.bottom && rect.left >= plot.left && rect.right <= plot.right;
+    }));
+    await trendCanvas.hover({ position: { x: 5, y: 20 } });
+    await trendCanvas.blur();
     if (screenshots) {
       await page.waitForFunction(() => !document.querySelector('#dashboardToast').classList.contains('is-visible'));
-      await page.screenshot({ path: path.join(screenshots, 'tower-dashboard-desktop.png'), fullPage: true, animations: 'disabled' });
+      await page.locator('.tower-charts-grid').screenshot({ path: path.join(screenshots, 'tower-charts-desktop.png'), animations: 'disabled', scale: 'css' });
     }
+    await page.setViewportSize({ width: 1440, height: 1080 });
     await page.locator('[data-nav-target="System settings"]').first().click();
     const settings = page.locator('#settingsPage');
     assert.equal(await settings.getByText(/Advanced Settings|Measurement Metadata/).count(), 0);
@@ -431,14 +480,19 @@ const initialRows = [
         && document.querySelector('#sidebar').getBoundingClientRect().right <= 1;
     });
     assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth));
+    await assertStableTowerCharts(page);
     await zoomIn.click();
-    assert.equal(await controls.locator('output').textContent(), '110%');
+    assert.equal(await controls.locator('output').textContent(), '130%');
     assert.ok(await vectorCanvas.evaluate(canvas =>
       canvas.clientWidth >= canvas.closest('.vector-card').clientWidth - 26));
     await controls.getByRole('button', { name: 'Reset orientation view' }).click();
     if (screenshots) {
       await page.waitForFunction(() => !document.querySelector('#dashboardToast').classList.contains('is-visible'));
-      await page.screenshot({ path: path.join(screenshots, 'tower-dashboard-mobile.png'), fullPage: true, animations: 'disabled' });
+      await page.mouse.move(0, 0);
+      await page.locator('.tower-charts-grid').screenshot({
+        path: path.join(screenshots, 'tower-charts-mobile.png'), animations: 'disabled', scale: 'css',
+        style: '.topbar, .skip-link { visibility: hidden }'
+      });
     }
     await page.clock.setFixedTime(new Date("2026-10-07T12:00:00+07:00"));
     await page.locator('#towerRefreshButton').click();

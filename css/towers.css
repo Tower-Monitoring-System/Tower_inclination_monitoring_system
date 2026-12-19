@@ -552,6 +552,8 @@
 }
 
 .tower-charts-grid {
+  --tower-plot-height: clamp(320px, 26vw, 380px);
+  --tower-chart-inset: 14px;
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
   align-items: stretch;
@@ -560,7 +562,7 @@
 
 .tower-chart-card {
   display: grid;
-  grid-template-rows: auto minmax(0, 1fr);
+  grid-template-rows: auto 1fr;
   min-width: 0;
   overflow: hidden;
   border: 1px solid var(--border);
@@ -571,11 +573,12 @@
 
 .tower-chart-header {
   display: flex;
-  align-items: flex-end;
+  flex-wrap: wrap;
+  align-items: center;
   justify-content: space-between;
-  gap: 18px;
-  min-height: 91px;
-  padding: 16px 19px 13px;
+  gap: 8px 16px;
+  min-height: 76px;
+  padding: 14px 18px;
   border-bottom: 1px solid var(--border);
 }
 
@@ -583,16 +586,11 @@
   min-width: 0;
 }
 
-.tower-chart-header .panel-kicker {
-  margin-bottom: 5px;
-  font-size: 0.56rem;
-}
-
 .tower-chart-header h2 {
   margin: 0;
   color: var(--text-strong);
-  font-size: 0.9rem;
-  letter-spacing: -0.025em;
+  font-size: 1rem;
+  letter-spacing: -0.015em;
 }
 
 .tower-chart-header > div:first-child > span {
@@ -600,42 +598,36 @@
   margin-top: 6px;
   overflow: hidden;
   color: var(--muted);
-  font-size: 0.59rem;
+  font-size: 0.69rem;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
-.tower-trend-meta {
-  display: grid;
-  flex: 0 0 auto;
-  justify-items: end;
-  gap: 8px;
-}
-
-.tower-trend-meta > span:first-child {
-  padding: 4px 7px;
-  border-radius: 999px;
-  color: #527096;
-  background: #edf4fc;
-  font-size: 0.55rem;
-  font-weight: 800;
-}
-
 .tower-chart-legend {
   display: flex;
+  flex-wrap: wrap;
+  gap: 5px 12px;
+  color: #445771;
+  font-size: 0.68rem;
+  font-weight: 700;
+}
+
+.tower-chart-legend span {
+  display: inline-flex;
   align-items: center;
-  gap: 7px;
-  color: #53647a;
-  font-size: 0.58rem;
-  font-weight: 750;
+  gap: 5px;
   white-space: nowrap;
 }
 
 .tower-chart-legend i {
   width: 7px;
   height: 7px;
-  margin-left: 4px;
   border-radius: 50%;
+}
+
+.trend-card .tower-chart-legend i {
+  width: 13px;
+  height: 3px;
 }
 
 .tower-chart-legend i.x { background: #176ff2; }
@@ -648,20 +640,42 @@
 }
 
 .tower-trend-wrap {
-  min-height: 444px;
-  padding: 12px 12px 5px;
+  min-height: var(--tower-plot-height);
+  margin: var(--tower-chart-inset);
+  overflow: hidden;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: linear-gradient(#fff, #fbfdff);
 }
 
-.tower-trend-wrap canvas,
-.tower-vector-wrap canvas {
+/* A high-DPI canvas bitmap must not contribute to the height of either card. */
+.tower-canvas-wrap > canvas {
+  position: absolute;
+  inset: 0;
   display: block;
   width: 100%;
   height: 100%;
 }
 
+.tower-trend-wrap canvas {
+  cursor: crosshair;
+}
+
+.tower-canvas-wrap > canvas:focus-visible {
+  border-radius: 10px;
+  outline: 3px solid rgba(23, 111, 242, 0.3);
+  outline-offset: -4px;
+}
+
 .tower-trend-tooltip {
   z-index: 8;
   width: 165px;
+  font-size: 0.72rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.tower-trend-tooltip strong {
+  font-size: inherit;
 }
 
 .tower-trend-tooltip span {
@@ -732,7 +746,7 @@
   align-content: start;
   gap: 9px;
   min-width: 0;
-  padding: 14px;
+  padding: var(--tower-chart-inset);
 }
 
 .tower-vector-viewport {
@@ -749,9 +763,9 @@
   align-items: center;
   justify-content: space-between;
   gap: 6px 12px;
-  padding: 7px 10px;
+  padding: 6px 10px;
   border-bottom: 1px solid var(--border);
-  background: #fff;
+  background: #f8fbfe;
 }
 
 .tower-vector-toolbar p {
@@ -786,6 +800,7 @@
 
 .tower-vector-controls button {
   border-color: var(--border);
+  background: #fff;
   cursor: pointer;
 }
 
@@ -835,14 +850,14 @@
 .tower-axis-values dt,
 .tower-orientation-summary dt {
   color: #5b6b7f;
-  font-size: 0.54rem;
-  font-weight: 800;
+  font-size: 0.64rem;
+  font-weight: 700;
 }
 
 .tower-axis-values dd,
 .tower-orientation-summary dd {
   margin: 5px 0 0;
-  font-size: 0.83rem;
+  font-size: 0.88rem;
   font-variant-numeric: tabular-nums;
   font-weight: 850;
 }
@@ -854,9 +869,7 @@
 
 .tower-vector-wrap {
   isolation: isolate;
-  min-width: 0;
-  height: clamp(400px, 34vw, 460px);
-  min-height: 0;
+  height: var(--tower-plot-height);
   overflow: hidden;
 }
 
@@ -867,12 +880,6 @@
 
 .tower-vector-wrap canvas.is-dragging {
   cursor: grabbing;
-}
-
-.tower-vector-wrap canvas:focus-visible {
-  border-radius: 10px;
-  outline: 3px solid rgba(23, 111, 242, 0.3);
-  outline-offset: -4px;
 }
 
 .tower-orientation-summary {
@@ -924,35 +931,34 @@
   background: #ffe3e7;
 }
 
-.tower-orientation-summary small {
+#towerAbsoluteTilt,
+.tower-vector-legend {
   display: block;
-  margin-top: 11px;
   color: var(--muted);
-  font-size: 0.5rem;
-  line-height: 1.65;
+  font-size: 0.64rem;
+  line-height: 1.45;
 }
 
-.tower-orientation-summary small i,
-.tower-orientation-summary small b {
+.tower-vector-legend i,
+.tower-vector-legend b {
   display: inline-block;
   width: 12px;
   height: 2px;
   margin-right: 4px;
-  background: #7b24d6;
+  background: #526174;
   vertical-align: middle;
 }
 
-.tower-orientation-summary small b {
+.tower-vector-legend b {
   height: 0;
   border-top: 1px dashed #9aa6b4;
   background: transparent;
 }
 
-.tower-orientation-summary > .tower-vector-legend {
+.tower-vector-legend {
   display: flex;
   flex-wrap: wrap;
-  gap: 2px 12px;
-  grid-column: 1 / -1;
+  gap: 3px 12px;
   margin: 0;
 }
 
@@ -1041,22 +1047,9 @@
     min-height: 145px;
   }
 
-  .tower-chart-header {
-    align-items: flex-start;
-    flex-direction: column;
-  }
-
-  .tower-trend-meta {
-    width: 100%;
-    justify-items: start;
-  }
-
-  .tower-trend-wrap {
-    min-height: 350px;
-  }
-
-  .tower-vector-layout {
-    padding: 10px;
+  .tower-charts-grid {
+    --tower-plot-height: 300px;
+    --tower-chart-inset: 10px;
   }
 
   .tower-vector-controls button {
@@ -1070,9 +1063,5 @@
 
   .tower-axis-values dd {
     font-size: 0.67rem;
-  }
-
-  .tower-vector-wrap {
-    height: 360px;
   }
 }

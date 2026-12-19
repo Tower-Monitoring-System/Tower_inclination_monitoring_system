@@ -16,7 +16,7 @@ const VIEW = Object.freeze({
   dragRange: 180,
   groundDepth: 0.44,
   verticalScale: 1.55,
-  defaultZoom: 1,
+  defaultZoom: 1.2,
   minimumZoom: 0.7,
   maximumZoom: 1.5,
   zoomStep: 0.1
