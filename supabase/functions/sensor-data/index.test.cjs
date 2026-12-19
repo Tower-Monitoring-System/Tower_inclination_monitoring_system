@@ -5,14 +5,12 @@ const vm = require('node:vm');
 const { stripTypeScriptTypes } = require('node:module');
 const { test } = require('node:test');
 
-// Execute the actual Edge handler without network access or a Deno installation.
+// Execute the Dashboard entry point with only the external Supabase SDK replaced.
 const source = stripTypeScriptTypes(
   fs.readFileSync(path.join(__dirname, 'index.ts'), 'utf8')
-    .replace(/^import .*;\r?\n/gm, ''),
+    .replace(/^import \{ createClient \} from "npm:@supabase\/supabase-js@2";\r?\n/, ''),
   { mode: 'strip' }
 );
-const settingsSource = fs.readFileSync(path.join(__dirname, '../_shared/monitoringSettings.js'), 'utf8')
-  .replace(/^export /m, '');
 const sample = (x = 1) => ({ Date: '2026-10-07', Time: '09:00:00', X: x, Y: 0, Z: 0, Battery: 13.2 });
 const upstream = (data = [sample()], towerId = 'TWR-01', truncated = false) => new Response(JSON.stringify({
   ok: true, data, meta: { towerId, truncated }
@@ -75,7 +73,7 @@ function harness() {
     },
     clearTimeout(id) { timers.delete(id); }
   });
-  vm.runInContext(settingsSource + '\n' + source, context, { filename: 'index.ts' });
+  vm.runInContext(source, context, { filename: 'index.ts' });
   return {
     env, users, requests, authCalls, roleCalls,
     respond(callback) { fetchHandler = callback; },

@@ -215,7 +215,7 @@ The authenticated sensor-data response includes read-only monitoring metadata fo
 
 ### Editing MPU6050 settings from the website
 
-Deploy the updated `Code.gs` as a new version of the Apps Script deployment that already serves the website, and deploy the repository's `sensor-data` Edge Function. The CLI bundles the shared settings validator with the function.
+Deploy the updated `Code.gs` as a new version of the Apps Script deployment that already serves the website. Run `node scripts/build.cjs` before deploying the Edge Function. In the Supabase Dashboard, open the existing `sensor-data` function, select **Code**, replace its `index.ts` with the entire repository file, and click **Deploy updates**. The build includes settings validation inside `index.ts`. The CLI can also deploy this file with `supabase functions deploy sensor-data`.
 
 Add the same `SENSOR_MONITORING_WRITE_SECRET` to Apps Script **Script Properties** and to the Supabase project's **Edge Function Secrets**. Use a separate random value of at least 32 characters. Keep the existing telemetry and read secret in place. The write secret is server-side and is required in addition to the authenticated Supabase owner or operator session. Keep it out of browser files and the Master firmware.
 
