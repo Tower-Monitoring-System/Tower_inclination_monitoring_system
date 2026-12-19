@@ -294,7 +294,7 @@ const MeasurementPeriods = (() => {
       : scheduled ? "before-effective"
       : configuration.baseline && !Number.isFinite(configuration.baseline.effectiveFrom) && !GravityTilt.isFresh(reading.timestamp, now)
         ? "undated"
-      : knownReference ? "metadata-incompatible"
+      : knownReference ? "outside-baseline-period"
       : "not-set";
     const currentVector = GravityTilt.gravity(angles);
     const orientation = GravityTilt.measureVector(currentVector, frame);

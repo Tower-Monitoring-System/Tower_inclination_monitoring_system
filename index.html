@@ -13,7 +13,7 @@
   <link rel="stylesheet" href="./css/list.css?v=20261220.15" />
   <link rel="stylesheet" href="./css/alerts.css?v=20261220.16" />
   <link rel="stylesheet" href="./css/towers.css?v=20261220.21" />
-  <link rel="stylesheet" href="./css/settings.css?v=20261220.26" />
+  <link rel="stylesheet" href="./css/settings.css?v=20261220.29" />
 </head>
 <body class="dashboard-loading" data-page="dashboard">
   <a class="skip-link" href="#dashboardContent">Skip to dashboard content</a>
@@ -649,7 +649,10 @@
                     <span>Effective time (UTC+7)</span>
                     <input type="datetime-local" id="baselineEffectiveTime" step="1" disabled />
                   </label>
-                  <button type="button" class="settings-danger-button settings-baseline-delete" id="deleteBaseline" hidden disabled>Delete baseline</button>
+                  <div class="settings-baseline-actions" id="baselineHistoryActions" hidden>
+                    <button type="button" class="secondary-button" id="reuseBaseline" disabled>Use values for another date</button>
+                    <button type="button" class="settings-danger-button" id="deleteBaseline" disabled>Delete baseline</button>
+                  </div>
                 </div>
                 <p id="baselineSavedTime" class="settings-help" hidden></p>
               </section>
@@ -790,6 +793,6 @@
     <span id="dashboardToastMessage"></span>
   </div>
 
-  <script type="module" src="./js/app.js?v=20261220.28"></script>
+  <script type="module" src="./js/app.js?v=20261220.29"></script>
 </body>
 </html>

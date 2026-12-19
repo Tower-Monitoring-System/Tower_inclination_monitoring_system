@@ -4,7 +4,7 @@ import { createAlertConfiguration } from "../core/settingsDefaults.js?v=20261220
 import { TowerTrendChart } from "../components/TowerTrendChart.js?v=20261220.20";
 import { TowerVectorChart } from "../components/TowerVectorChart.js?v=20261220.23";
 import { GravityTilt } from "../logic/gravityTilt.js?v=20261220.12";
-import { MeasurementPeriods } from "../logic/historyPeriods.js?v=20261220.25";
+import { MeasurementPeriods } from "../logic/historyPeriods.js?v=20261220.29";
 import { TOWERS_CONFIG } from "../core/config.js?v=20261220.12";
 import {
   createTowerViewModel,
@@ -13,7 +13,7 @@ import {
   mergeTowerReadings,
   normalizeTowerReading,
   shiftLocalDate
-} from "../logic/towerMonitoringProcessor.js?v=20261220.25";
+} from "../logic/towerMonitoringProcessor.js?v=20261220.29";
 
 const STATUS_LABELS = Object.freeze({
   normal: "Stable",
@@ -26,6 +26,7 @@ const BASELINE_LABELS = {
   "before-effective": "Baseline not yet effective",
   undated: "Baseline date unavailable",
   "metadata-incompatible": "Measurement metadata incompatible",
+  "outside-baseline-period": "No baseline for this measurement period",
   "configuration-error": "Baseline configuration error",
   "sync-error": "Baseline sync unavailable"
 };

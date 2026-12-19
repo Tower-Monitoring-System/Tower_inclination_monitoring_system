@@ -638,6 +638,7 @@ async function assertStableTowerCharts(page) {
     const firmware = 'node-folded-pitch-spatial-tilt';
     const convention = 'roll-folded-pitch';
     const firmwareFrom = Date.parse('2026-12-18T12:05:00+07:00');
+    const oldBaselineFrom = Date.parse('2026-05-08T22:24:36+07:00');
     Object.assign(gas.properties, {
       ['SENSOR_TELEMETRY_SOURCE:' + towerId]: firmware,
       ['SENSOR_MEASUREMENT_PERIODS:' + towerId]: JSON.stringify({
@@ -649,6 +650,10 @@ async function assertStableTowerCharts(page) {
         })
       }),
       ['SENSOR_MONITORING_SETTINGS:' + towerId]: JSON.stringify([{
+        towerId, coordinateConvention: convention, scope: JSON.stringify([firmware, convention, 0]),
+        measurementPeriod: { firmware, effectiveFrom: 0, effectiveThrough: monitoring.measurementPeriods[0].effectiveFrom - 1 },
+        effectiveFrom: oldBaselineFrom, baseline: { x: -3, y: 4, z: 5 }
+      }, {
         towerId, coordinateConvention: convention,
         scope: JSON.stringify([firmware, convention, firmwareFrom]),
         measurementPeriod: { firmware, effectiveFrom: firmwareFrom, effectiveThrough: null },
@@ -666,6 +671,7 @@ async function assertStableTowerCharts(page) {
     await page.locator('#towerDayPicker').fill('2026-12-10');
     await page.waitForFunction(() => document.querySelector('#towerCurrentZ').textContent === '5.00°' &&
       document.querySelector('#towerResultant').textContent === '—');
+    assert.equal(await page.locator('#towerSelectedStatus').textContent(), 'No baseline for this measurement period');
     assert.equal(await page.locator('#towerBaselineLegend').isVisible(), false);
     assert.equal(await page.locator('#towerVectorFallback').isVisible(), false);
     await page.waitForFunction(() => window.orientationLabels.some(label => label.startsWith('From +Z ')));
@@ -717,9 +723,15 @@ async function assertStableTowerCharts(page) {
     await page.locator('[data-nav-target="System settings"]').first().click();
     await page.locator('#reloadMonitoringSettings').click();
     await page.locator('#baselineEffectiveTime').waitFor({ state: 'visible' });
-    await xReference.fill('-3');
-    await page.locator('[data-monitoring-value="baseline.y"]').fill('4');
-    await page.locator('[data-monitoring-value="baseline.z"]').fill('5');
+    const historySelect = page.locator('#baselineHistory');
+    await historySelect.selectOption({ label: '08/05/2026, 22:24:36' });
+    const writesBeforeReuse = gas.propertyWrites.length;
+    await page.getByRole('button', { name: 'Use values for another date' }).click();
+    assert.equal(await historySelect.inputValue(), '');
+    assert.equal(await xReference.inputValue(), '-3');
+    await save.click();
+    assert.match(await page.locator('#monitoringSettingsStatus').textContent(), /Enter the verified effective time/);
+    assert.equal(gas.propertyWrites.length, writesBeforeReuse);
     await page.locator('#baselineEffectiveTime').fill('2026-12-10T08:00:00');
     await save.click();
     await page.waitForFunction(() => document.querySelector('#monitoringSettingsStatus').textContent.includes('Settings saved for TWR-01'));
@@ -730,12 +742,15 @@ async function assertStableTowerCharts(page) {
     await page.locator('#towerDayPicker').fill('2026-12-10');
     await page.waitForFunction(() => document.querySelector('#towerResultant').textContent === '0.00°');
     await page.locator('[data-nav-target="System settings"]').first().click();
-    await page.locator('#baselineHistory').selectOption({ label: '10/12/2026, 08:00:00' });
     const propertyWritesBeforeSelection = gas.propertyWrites.length;
+    await historySelect.selectOption({ label: '08/05/2026, 22:24:36' });
     await save.click();
-    assert.equal(await page.locator('#monitoringSettingsStatus').textContent(), 'Baseline selection saved.');
+    await historySelect.selectOption({ label: '10/12/2026, 08:00:00' });
+    await save.click();
+    assert.equal(await page.locator('#monitoringSettingsStatus').textContent(), 'Baseline selection saved for this browser.');
     assert.equal(gas.propertyWrites.length, propertyWritesBeforeSelection, 'selecting a baseline does not change server settings');
     await page.reload();
+    await page.waitForFunction(() => document.querySelector('#towerCurrentX').textContent === '-179.00°');
     await page.locator('[data-nav-target="System settings"]').first().click();
     await page.waitForFunction(() => document.querySelector('#baselineHistory').selectedOptions[0]?.textContent === '10/12/2026, 08:00:00');
     assert.equal(await xReference.inputValue(), '-3');
@@ -748,7 +763,7 @@ async function assertStableTowerCharts(page) {
     await page.waitForFunction(() => document.querySelector('#monitoringSettingsStatus').textContent.includes('Settings saved for TWR-01'));
     assert.match(await page.locator('#baselineSavedTime').textContent(), /Selected baseline 10\/12\/2026, 08:20:00/);
     const persisted = JSON.parse(gas.properties['SENSOR_MONITORING_SETTINGS:' + towerId]);
-    assert.equal(persisted.length, 3);
+    assert.equal(persisted.length, 4);
     assert.equal(persisted.at(-1).baselineCorrectionOf, Date.parse('2026-12-10T08:00:00+07:00'));
     await page.locator('[data-nav-target="Towers"]').first().click();
     await page.locator('#towerDayPicker').fill('2026-12-10');
@@ -757,7 +772,6 @@ async function assertStableTowerCharts(page) {
     await page.locator('#towerDayPicker').fill('2026-12-19');
     await page.waitForFunction(() => document.querySelector('#towerResultant').textContent === '5.00°');
     await page.locator('[data-nav-target="System settings"]').first().click();
-    const historySelect = page.locator('#baselineHistory');
     const correctedOption = '10/12/2026, 08:20:00';
     assert.equal(await historySelect.locator('optgroup').count(), 0);
     await historySelect.selectOption({ label: correctedOption });
