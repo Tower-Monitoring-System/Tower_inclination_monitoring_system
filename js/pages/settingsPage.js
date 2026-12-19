@@ -1,6 +1,6 @@
 import { SETTINGS_LIMITS, mergeSystemSettings } from "../core/settingsDefaults.js?v=20261220.7";
 
-import { MonitoringSettingsEditor } from "./monitoringSettingsEditor.js?v=20261220.9";
+import { MonitoringSettingsEditor } from "./monitoringSettingsEditor.js?v=20261220.10";
 
 function setNestedValue(target, path, value) {
   const [group, field] = path.split(".");
@@ -526,7 +526,7 @@ export class SettingsPage {
     }
     this.elements.currentValues.textContent = this.currentTilt
       ? `Sample read · X Roll ${formatTilt(this.currentTilt.x)}° · Y Pitch ${formatTilt(this.currentTilt.y)}° · Z Structural Tilt ${Number.isFinite(this.currentTilt.z) ? formatTilt(this.currentTilt.z) + "°" : "—"}`
-      : "Read the latest sample to check the sensor values.";
+      : "";
   }
 
   renderValidation() {

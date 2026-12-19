@@ -52,7 +52,10 @@ const initialRows = [
     appsScript + '\nJSON.stringify(getMeasurementPeriods_({ getProperty: () => null }, "TWR-01"));'
   ));
   monitoring.settings = { revision: 0, writeEnabled: true, baseline: monitoring.baseline, inclination: monitoring.inclination };
-  const otherMonitoring = { coordinateFrom: monitoring.coordinateFrom, spatialTiltFrom: monitoring.spatialTiltFrom,
+  const otherMonitoring = {
+    measurementPeriods: [{ towerId: 'TWR-02', firmware: 'verified-test-node',
+      effectiveFrom: monitoring.coordinateFrom, effectiveThrough: Date.parse('2026-10-07T10:08:45+07:00'),
+      coordinateConvention: 'roll-folded-pitch', zConvention: 'structural-tilt', aggregation: 'raw', baseline: null }],
     settings: { revision: 0, writeEnabled: true, baseline: null, inclination: monitoring.inclination } };
   let browser;
   let page;
@@ -95,8 +98,12 @@ const initialRows = [
         if (request.action === 'write-monitoring') {
           settingsWrites.push(request);
           const target = towerId === 'TWR-01' ? monitoring : otherMonitoring;
-          const { confirmCompatibleNode, ...edits } = request.changes;
-          target.settings = { ...target.settings, ...edits, revision: request.revision + 1 };
+          if (towerId === 'TWR-02' && request.changes.baseline) {
+            return route.fulfill({ status: 400, contentType: 'application/json', headers: { 'Access-Control-Allow-Origin': '*' },
+              body: JSON.stringify({ ok: false, errorCode: 'BASELINE_COORDINATE_REQUIRED',
+                error: 'No verified X/Y convention is active. Ask an administrator to review this tower’s measurement period.' }) });
+          }
+          target.settings = { ...target.settings, ...request.changes, revision: request.revision + 1 };
           return route.fulfill({ contentType: 'application/json', headers: { 'Access-Control-Allow-Origin': '*' },
             body: JSON.stringify({ ok: true, meta: { action: request.action, towerId, monitoring: target } }) });
         }
@@ -180,6 +187,12 @@ const initialRows = [
     const settings = page.locator('#settingsPage');
     assert.equal(await settings.getByText(/Advanced Settings|Measurement Metadata/).count(), 0);
     assert.equal(await settings.locator('#measurementMetadata, #saveMeasurementMetadata').count(), 0);
+    assert.equal(await settings.locator('[data-monitoring-editor] input[type="checkbox"]').count(), 0);
+    const latestSample = settings.locator('#settingsCurrentValues');
+    assert.equal(await latestSample.textContent(), '');
+    assert.equal(await latestSample.isVisible(), false);
+    await settings.getByRole('button', { name: 'Read current values' }).click();
+    await page.waitForFunction(() => document.querySelector('#settingsCurrentValues').textContent.includes('Sample read'));
     const save = settings.getByRole('button', { name: 'Save', exact: true });
     assert.equal(await save.getAttribute('id'), 'saveMonitoringSettings');
     const xReference = page.locator('[data-monitoring-value="baseline.x"]');
@@ -191,21 +204,17 @@ const initialRows = [
     await xReference.fill('0.08');
     await yReference.fill('0.14');
     await zReference.fill('0.16');
-    await save.click();
-    await page.waitForFunction(() => document.querySelector('#monitoringSettingsStatus').textContent.includes('Confirm the Node'));
-    assert.equal(settingsWrites.length, 0);
-    await page.locator('#confirmCompatibleNode').check();
     await relativeWarning.fill('0.80');
     await save.click();
     await page.waitForFunction(() => document.querySelector('#monitoringSettingsStatus').textContent.includes('Relative Critical must exceed Relative Warning'));
+    assert.equal(settingsWrites.length, 0);
     await relativeWarning.fill('0.35');
     await save.click();
     await page.waitForFunction(() => document.querySelector('#monitoringSettingsStatus').textContent.includes('Settings saved for TWR-01'));
     assert.deepEqual(settingsWrites, [{ towerId: 'TWR-01', action: 'write-monitoring', revision: 0, changes: {
-      baseline: { x: 0.08, y: 0.14, z: 0.16 }, confirmCompatibleNode: true,
+      baseline: { x: 0.08, y: 0.14, z: 0.16 },
       inclination: { x: 0.5, y: 0.5, relativeWarning: 0.35, relativeCritical: 0.75 }
     } }]);
-    assert.equal(await page.locator('#confirmCompatibleNode').isChecked(), false);
 
     await page.locator('#monitoringTower').selectOption('TWR-02');
     await relativeWarning.fill('0.4');
@@ -218,10 +227,14 @@ const initialRows = [
     assert.equal(await xReference.inputValue(), '');
     await xReference.fill('0.1');
     await yReference.fill('0.2');
-    await page.locator('#confirmCompatibleNode').check();
     await save.click();
     await page.waitForFunction(() => document.querySelector('#monitoringSettingsStatus').textContent.includes('Initial Z'));
     assert.equal(settingsWrites.length, 2);
+    await zReference.fill('0.23');
+    await save.click();
+    await page.waitForFunction(() => document.querySelector('#monitoringSettingsStatus').textContent.includes('No verified X/Y convention'));
+    assert.equal(settingsWrites.length, 3);
+    assert.equal(await xReference.inputValue(), '0.1');
     await page.locator('#monitoringTower').selectOption('TWR-01');
     await page.waitForFunction(() => document.querySelector('[data-monitoring-value="baseline.x"]').value === '0.08');
     if (screenshots) {

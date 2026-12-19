@@ -1,5 +1,5 @@
-import { MeasurementPeriods } from "../logic/historyPeriods.js?v=20261220.8";
-import { MonitoringSettings } from "../logic/monitoringSettings.js?v=20261220.8";
+import { MeasurementPeriods } from "../logic/historyPeriods.js?v=20261220.10";
+import { MonitoringSettings } from "../logic/monitoringSettings.js?v=20261220.10";
 import { GravityTilt } from "../logic/gravityTilt.js?v=20261220.7";
 import { SENSOR_DATA_CONFIG } from "../core/config.js?v=20261220.7";
 import { SUPABASE_CONFIG } from "../core/supabaseConfig.js";

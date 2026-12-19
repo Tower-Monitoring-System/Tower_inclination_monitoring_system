@@ -310,15 +310,15 @@ test("monitoring updates require an operator, forward a distinct server secret a
   const h = harness();
   const towerId = 'TWR-01';
   const options = { action: 'write-monitoring', revision: 0,
-    changes: { baseline: { x: 0.08, y: 0.14, z: 0.16 }, confirmCompatibleNode: true } };
+    changes: { baseline: { x: 0.08, y: 0.14, z: 0.16 } } };
   assert.equal((await h.request(towerId, 'operator', undefined, options)).status, 503);
   h.env.SENSOR_MONITORING_WRITE_SECRET = 'different-server-write-secret-012345';
   assert.equal((await h.request(towerId, 'viewer', undefined, options)).status, 403);
   const bad = { ...options, changes: { inclination: { x: .3, y: .3, relativeWarning: .75, relativeCritical: .5 } } };
   assert.equal((await h.request(towerId, 'operator', undefined, bad)).status, 400);
   assert.equal(h.requests.length, 0);
-  const missingZ = { ...options, changes: { baseline: { x: 0.08, y: 0.14 }, confirmCompatibleNode: true } };
-  assert.equal((await h.request(towerId, 'operator', undefined, missingZ)).status, 400);
+  const invalidZ = { ...options, changes: { baseline: { x: 0.08, y: 0.14, z: -0.16 } } };
+  assert.equal((await h.request(towerId, 'operator', undefined, invalidZ)).status, 400);
   await h.request(towerId);
 
   const scope = JSON.stringify(['node-folded-pitch-spatial-tilt', 'roll-folded-pitch', 1000]);

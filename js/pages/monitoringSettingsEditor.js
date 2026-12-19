@@ -1,6 +1,6 @@
 import { GravityTilt } from "../logic/gravityTilt.js?v=20261220.7";
-import { MeasurementPeriods } from "../logic/historyPeriods.js?v=20261220.8";
-import { MonitoringSettings } from "../logic/monitoringSettings.js?v=20261220.8";
+import { MeasurementPeriods } from "../logic/historyPeriods.js?v=20261220.10";
+import { MonitoringSettings } from "../logic/monitoringSettings.js?v=20261220.10";
 import { renderTowerSelect, resolveSelectedTowerId } from "../logic/towerSelection.js";
 
 export class MonitoringSettingsEditor {
@@ -12,14 +12,12 @@ export class MonitoringSettingsEditor {
     this.saveButton = documentRef.getElementById("saveMonitoringSettings");
     this.reloadButton = documentRef.getElementById("reloadMonitoringSettings");
     this.status = documentRef.getElementById("monitoringSettingsStatus");
-    this.confirmsNode = documentRef.getElementById("confirmCompatibleNode");
     this.towerId = "";
     this.busy = false;
     this.dirty = false;
     this.onTowerChange = onTowerChange;
     this.towerSelect.addEventListener("change", () => this.select(this.towerSelect.value), { signal });
-    this.inputs = [...this.fields, this.confirmsNode];
-    for (const input of this.inputs) {
+    for (const input of this.fields) {
       input.addEventListener("input", () => {
         this.dirty = Boolean(this.edits());
         this.status.textContent = "";
@@ -69,7 +67,6 @@ export class MonitoringSettingsEditor {
   }
 
   loadSnapshot(monitoring) {
-    this.confirmsNode.checked = false;
     this.settings = monitoring?.settings ?? null;
     for (const field of this.fields) {
       const [group, axis] = field.dataset.monitoringValue.split(".");
@@ -92,13 +89,12 @@ export class MonitoringSettingsEditor {
       (draft[group] ??= {})[axis] = value;
       if (value !== (this.settings[group]?.[axis] ?? null)) changedGroups.add(group);
     }
-    if (this.confirmsNode.checked) changedGroups.add("baseline");
     return changedGroups.size ? Object.fromEntries([...changedGroups].map(group => [group, draft[group]])) : null;
   }
 
   updateControls() {
     const disabled = this.busy || !this.settings?.writeEnabled;
-    for (const input of this.inputs) input.disabled = disabled;
+    for (const input of this.fields) input.disabled = disabled;
     this.saveButton.disabled = disabled || !this.dirty;
     this.reloadButton.disabled = this.busy || !this.towerId;
     this.towerSelect.disabled = this.busy || !this.towerId;
@@ -124,18 +120,11 @@ export class MonitoringSettingsEditor {
   async save() {
     if (this.busy || !this.dirty) return;
     const edits = this.edits();
-    const confirmed = this.confirmsNode.checked;
-    if (edits?.baseline) {
-      if (!confirmed) {
-        this.status.textContent = "Confirm the Node’s firmware before saving its baseline.";
-        return;
-      }
-      if (!MonitoringSettings.baseline(edits.baseline) || edits.baseline.z === null) {
-        this.status.textContent = "Enter Initial X and Y from −180° to 180° and Initial Z from 0° to 180° using Set baseline on the Node.";
-        return;
-      }
+    if (edits?.baseline && (!MonitoringSettings.baseline(edits.baseline) || edits.baseline.z === null)) {
+      this.status.textContent = "Enter Initial X and Y from −180° to 180° and Initial Z from 0° to 180° using Set baseline on the Node.";
+      return;
     }
-    const changes = MonitoringSettings.writeChanges({ ...edits, ...(confirmed ? { confirmCompatibleNode: true } : {}) });
+    const changes = MonitoringSettings.changes(edits);
     if (!changes) {
       this.status.textContent = "Check the warning limits. Relative Critical must exceed Relative Warning.";
       return;

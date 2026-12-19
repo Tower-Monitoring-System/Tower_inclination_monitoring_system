@@ -4,7 +4,7 @@ import {
   filterAndSortAlerts,
   paginateAlerts,
   summarizeAlerts
-} from "../logic/alertProcessor.js?v=20261220.8";
+} from "../logic/alertProcessor.js?v=20261220.10";
 import {
   NO_TOWERS_MESSAGE,
   renderTowerSelect,

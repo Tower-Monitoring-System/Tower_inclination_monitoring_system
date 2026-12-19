@@ -487,13 +487,8 @@ const MonitoringSettings = (() => {
   }
 
   function writeChanges(input) {
-    if (!input || !Object.hasOwn(input, "period")) {
-      const edits = changes(input);
-      if (!input || !Object.hasOwn(input, "confirmCompatibleNode")) return edits;
-      return input.confirmCompatibleNode === true && edits?.baseline?.z !== undefined
-        ? { ...edits, confirmCompatibleNode: true } : null;
-    }
-    if (["baseline", "inclination", "confirmCompatibleNode"].some(field => Object.hasOwn(input, field))) return null;
+    if (!input || !Object.hasOwn(input, "period")) return changes(input);
+    if (Object.hasOwn(input, "baseline") || Object.hasOwn(input, "inclination")) return null;
     const period = periodChange(input.period);
     return period ? { period } : null;
   }
@@ -2282,8 +2277,8 @@ function nextSettingsSecond_() {
 }
 
 function writeMonitoringSettings_(request, properties, towerId) {
-  var edits = MonitoringSettings.writeChanges(request.changes);
-  if (!edits || !Number.isSafeInteger(request.revision) || request.revision < 0) {
+  var settings = MonitoringSettings.writeChanges(request.changes);
+  if (!settings || !Number.isSafeInteger(request.revision) || request.revision < 0) {
     return monitoringWriteError_("INVALID_SETTINGS", "Check the baseline, thresholds or measurement period fields before saving.");
   }
   var lock = LockService.getScriptLock();
@@ -2293,23 +2288,29 @@ function writeMonitoringSettings_(request, properties, towerId) {
     if (!safeEqual_(request.writeToken, monitoringWriteSecret_(source))) {
       return monitoringWriteError_("UNAUTHORIZED", "Settings write access is unavailable.");
     }
-    if (edits.period) return writeMeasurementPeriod_(request, properties, source, towerId, edits.period);
+    if (settings.period) return writeMeasurementPeriod_(request, properties, source, towerId, settings.period);
     var revisions = readMonitoringRevisions_(source, towerId);
     if (!revisions) return monitoringWriteError_("SETTINGS_UNAVAILABLE", "The saved settings need review in Apps Script.");
     if (request.revision !== revisions.length) {
       return monitoringWriteError_("SETTINGS_CONFLICT", "Settings changed in another session. Reload the latest settings.");
     }
 
-    var { confirmCompatibleNode, ...settings } = edits;
     var effectiveFrom = Math.max(nextSettingsSecond_(), revisions.at(-1)?.effectiveFrom ?? 0);
     var monitoring = getInclinationConfig_(source, towerId);
     var current = monitoring.measurementPeriods ?? [];
     var automaticPeriod = false;
-    if (confirmCompatibleNode && !monitoring.metadataEditor?.invalid) {
-      var active = MeasurementPeriods.selectedSettings(monitoring, effectiveFrom, towerId).policy;
+    if (settings.baseline) {
+      var problem = baselineWriteError_(monitoring, towerId, effectiveFrom, settings.baseline);
+      if (problem) return monitoringWriteError_(problem.code, problem.message);
+
+      // Only explicit server dates can establish the Node profile outside a catalog period.
+      var declaration = MeasurementPeriods.selectedSettings({
+        measurementPeriods: current, coordinateFrom: monitoring.coordinateFrom, spatialTiltFrom: monitoring.spatialTiltFrom
+      }, effectiveFrom, towerId).policy;
       var compatible = MonitoringSettings.compatibleNode;
-      if (active.coordinateConvention !== compatible.coordinateConvention ||
-          active.zConvention !== compatible.zConvention || active.aggregation !== compatible.aggregation) {
+      if (settings.baseline.z !== undefined && !declaration.firmware &&
+          declaration.coordinateConvention === compatible.coordinateConvention &&
+          declaration.zConvention === compatible.zConvention && declaration.effectiveFrom <= effectiveFrom) {
         var proposed = withCompatibleNodePeriod_(current, towerId, effectiveFrom);
         if (!proposed || baselineScopesChanged_(revisions, towerId, current, proposed)) {
           return monitoringWriteError_("BASELINE_COORDINATE_REQUIRED",
@@ -2318,10 +2319,6 @@ function writeMonitoringSettings_(request, properties, towerId) {
         monitoring.measurementPeriods = proposed;
         automaticPeriod = true;
       }
-    }
-    if (settings.baseline) {
-      var problem = baselineWriteError_(monitoring, towerId, effectiveFrom, settings.baseline);
-      if (problem) return monitoringWriteError_(problem.code, problem.message);
     }
     var scope = MeasurementPeriods.referenceScope(monitoring.measurementPeriods, towerId, effectiveFrom);
     var policy = MeasurementPeriods.selectedSettings(monitoring, effectiveFrom, towerId).policy;
@@ -2360,13 +2357,13 @@ function baselineWriteError_(monitoring, towerId, timestamp, baseline) {
   var policy = MeasurementPeriods.selectedSettings(monitoring, timestamp, towerId).policy;
   if (scope === null || policy.coordinateConvention === "unknown") {
     return { code: "BASELINE_COORDINATE_REQUIRED",
-      message: "No verified X/Y convention is active. Confirm compatible Node firmware or ask an administrator to verify this tower’s measurement period." };
+      message: "No verified X/Y convention is active. Ask an administrator to verify this tower’s Node firmware and measurement period in Apps Script." };
   }
   if (policy.coordinateConvention === "roll-principal-pitch" && Math.abs(baseline?.y ?? 0) > 90) {
     return { code: "BASELINE_PITCH_RANGE", message: "This period uses principal Pitch. Enter Y between −90° and 90°." };
   }
-  if (baseline?.z != null && policy.zConvention !== "structural-tilt") {
-    return { code: "BASELINE_Z_CONVENTION", message: "Z is not verified as Structural Tilt. Leave Initial Z blank and save X/Y, or declare verified Z metadata." };
+  if (baseline?.z != null && (policy.zConvention !== "structural-tilt" || policy.effectiveFrom > timestamp)) {
+    return { code: "BASELINE_Z_CONVENTION", message: "Z is not verified as Structural Tilt for this period. Ask an administrator to review the firmware metadata in Apps Script." };
   }
   return null;
 }

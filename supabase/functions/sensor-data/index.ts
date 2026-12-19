@@ -123,13 +123,8 @@ const MonitoringSettings = (() => {
   }
 
   function writeChanges(input: any) {
-    if (!input || !Object.hasOwn(input, "period")) {
-      const edits = changes(input);
-      if (!input || !Object.hasOwn(input, "confirmCompatibleNode")) return edits;
-      return input.confirmCompatibleNode === true && edits?.baseline?.z !== undefined
-        ? { ...edits, confirmCompatibleNode: true } : null;
-    }
-    if (["baseline", "inclination", "confirmCompatibleNode"].some(field => Object.hasOwn(input, field))) return null;
+    if (!input || !Object.hasOwn(input, "period")) return changes(input);
+    if (Object.hasOwn(input, "baseline") || Object.hasOwn(input, "inclination")) return null;
     const period = periodChange(input.period);
     return period ? { period } : null;
   }

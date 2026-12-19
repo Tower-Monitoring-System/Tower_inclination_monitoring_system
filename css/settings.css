@@ -388,16 +388,6 @@
   opacity: 0.55;
 }
 
-.settings-confirmation {
-  display: flex;
-  gap: 7px;
-  align-items: baseline;
-  margin: 12px 0;
-  color: var(--muted);
-  font-size: 0.69rem;
-  line-height: 1.55;
-}
-
 .settings-calibration-actions {
   display: grid;
   grid-template-columns: 1.25fr 0.95fr 0.95fr;
@@ -414,7 +404,8 @@
   font-size: 0.66rem;
 }
 
-#monitoringSettingsStatus:empty {
+#monitoringSettingsStatus:empty,
+#settingsCurrentValues:empty {
   display: none;
 }
 
