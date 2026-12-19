@@ -42,7 +42,7 @@ Mốc khai báo phải nằm trong đúng kỳ firmware đã xác minh của Tow
 
 Để loại một baseline đã lưu khỏi tính toán, chọn nó trong **Baseline history** rồi chọn **Delete baseline**. Hệ thống ghi lại thao tác xóa và giữ các bản ghi gốc. Mẫu bị ảnh hưởng dùng baseline còn hiệu lực trong đúng kỳ đo nếu có. Khi kỳ đo thiếu baseline phù hợp, Physical Tilt không khả dụng.
 
-Chọn một mục trong **Baseline history** rồi bấm **Save** mà không sửa mốc chỉ lưu lựa chọn xem trên trình duyệt. Nếu đã xác nhận cùng bộ thông số áp dụng cho một thời điểm khác, chọn **Use values for another date** rồi nhập thời điểm hiệu lực đã xác nhận và lưu. Thao tác này tạo một bản ghi mới trong kỳ đo đích. Mẫu sớm hơn mốc hiệu lực vẫn theo lịch sử baseline tại thời điểm đo.
+Chọn một mục trong **Baseline history** rồi bấm **Save** mà không sửa mốc chỉ lưu lựa chọn xem trên trình duyệt. Dùng **Add a baseline** để nhập thông số và thời điểm hiệu lực đã xác nhận cho kỳ đo đích.
 
 Với tab đã xác nhận tất cả bản ghi ngoài các kỳ lịch sử khai báo đều có cùng quy ước MPU6050, chỉ cần một thuộc tính `SENSOR_TELEMETRY_SOURCE:<Tower ID>=node-folded-pitch-spatial-tilt`. Apps Script dùng quy ước nguồn để tính vector, Structural Tilt và Absolute Tilt cho các hàng chưa được phân loại. Các kỳ firmware khai báo được ưu tiên trong đúng phạm vi của chúng, kể cả kỳ ghi Yaw hoặc kỳ chưa xác minh. Bản ghi mới kế thừa quy ước của tab. Ngày hiệu lực và phạm vi baseline độc lập, chỉ dùng cho Physical Tilt và cảnh báo nghiêng.
 

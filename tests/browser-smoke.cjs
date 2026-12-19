@@ -724,14 +724,10 @@ async function assertStableTowerCharts(page) {
     await page.locator('#reloadMonitoringSettings').click();
     await page.locator('#baselineEffectiveTime').waitFor({ state: 'visible' });
     const historySelect = page.locator('#baselineHistory');
-    await historySelect.selectOption({ label: '08/05/2026, 22:24:36' });
-    const writesBeforeReuse = gas.propertyWrites.length;
-    await page.getByRole('button', { name: 'Use values for another date' }).click();
-    assert.equal(await historySelect.inputValue(), '');
-    assert.equal(await xReference.inputValue(), '-3');
-    await save.click();
-    assert.match(await page.locator('#monitoringSettingsStatus').textContent(), /Enter the verified effective time/);
-    assert.equal(gas.propertyWrites.length, writesBeforeReuse);
+    await historySelect.selectOption({ label: 'Add a baseline' });
+    await xReference.fill('-3');
+    await page.locator('[data-monitoring-value="baseline.y"]').fill('4');
+    await page.locator('[data-monitoring-value="baseline.z"]').fill('5');
     await page.locator('#baselineEffectiveTime').fill('2026-12-10T08:00:00');
     await save.click();
     await page.waitForFunction(() => document.querySelector('#monitoringSettingsStatus').textContent.includes('Settings saved for TWR-01'));

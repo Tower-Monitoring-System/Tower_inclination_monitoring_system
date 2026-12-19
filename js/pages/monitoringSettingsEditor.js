@@ -55,8 +55,6 @@ export class MonitoringSettingsEditor {
     this.effectiveTime = documentRef.getElementById("baselineEffectiveTime");
     this.historyFields = documentRef.getElementById("baselineHistoryFields");
     this.historySelect = documentRef.getElementById("baselineHistory");
-    this.historyActions = documentRef.getElementById("baselineHistoryActions");
-    this.reuseButton = documentRef.getElementById("reuseBaseline");
     this.deleteButton = documentRef.getElementById("deleteBaseline");
     this.canEditBaselineHistory = canEditBaselineHistory;
     this.savedTime = documentRef.getElementById("baselineSavedTime");
@@ -70,7 +68,6 @@ export class MonitoringSettingsEditor {
     this.readStatus = documentRef.getElementById("settingsCurrentValues");
     this.status = documentRef.getElementById("monitoringSettingsStatus");
     this.towerId = "";
-    this.reusedFrom = null;
     this.busy = false;
     this.dirty = false;
     this.towerSelect.addEventListener("change", () => this.select(this.towerSelect.value), { signal });
@@ -88,7 +85,6 @@ export class MonitoringSettingsEditor {
       this.updateControls();
     }, { signal });
     this.historySelect.addEventListener("change", () => {
-      this.reusedFrom = null;
       this.correction = this.historySelect.value === "" ? null : this.settings.baselineHistory[Number(this.historySelect.value)];
       this.effectiveTime.value = "";
       this.readStatus.textContent = "";
@@ -102,7 +98,6 @@ export class MonitoringSettingsEditor {
       this.updateControls();
     }, { signal });
     this.saveButton.addEventListener("click", () => void this.save(), { signal });
-    this.reuseButton.addEventListener("click", () => this.reuseBaseline(), { signal });
     this.deleteButton.addEventListener("click", () => void this.deleteBaseline(), { signal });
     this.reloadButton.addEventListener("click", () => void this.reload(), { signal });
     this.readButton.addEventListener("click", () => void this.readCurrentTilt(), { signal });
@@ -148,10 +143,8 @@ export class MonitoringSettingsEditor {
   }
 
   loadSnapshot(monitoring) {
-    this.monitoring = monitoring;
     this.settings = monitoring?.settings ?? null;
     this.correction = null;
-    this.reusedFrom = null;
     this.savedBaselineFrom = this.readBaselineSelection();
     this.historyFields.hidden = !this.canEditBaselineHistory || !Array.isArray(this.settings?.baselineHistory);
     this.historySelect.replaceChildren(new Option("Add a baseline", ""));
@@ -207,20 +200,7 @@ export class MonitoringSettingsEditor {
   }
 
   updateDirty() {
-    this.dirty = Boolean(this.edits()) || this.reusedFrom !== null || this.selectionChanged();
-  }
-
-  reuseBaseline() {
-    if (this.reuseButton.disabled || !this.correction) return;
-    this.reusedFrom = this.correction.from;
-    this.correction = null;
-    this.historySelect.value = "";
-    this.effectiveTime.value = "";
-    this.renderBaselineTime();
-    this.status.textContent = "Enter the verified effective time for these baseline values.";
-    this.updateDirty();
-    this.updateControls();
-    this.effectiveTime.focus();
+    this.dirty = Boolean(this.edits()) || this.selectionChanged();
   }
 
   selectionChanged() {
@@ -258,11 +238,11 @@ export class MonitoringSettingsEditor {
       (Boolean(this.correction) && input.dataset.monitoringValue.startsWith("baseline."));
     this.effectiveTime.disabled = disabled || this.historyFields.hidden;
     this.historySelect.disabled = disabled || this.historyFields.hidden;
-    this.historyActions.hidden = this.historyFields.hidden || !this.correction;
-    this.deleteButton.disabled = this.reuseButton.disabled = disabled || this.historyActions.hidden;
+    this.deleteButton.hidden = this.historyFields.hidden || !this.correction;
+    this.deleteButton.disabled = disabled || this.deleteButton.hidden;
     this.saveButton.disabled = disabled || !this.dirty;
     this.reloadButton.disabled = this.busy || !this.towerId;
-    this.readButton.disabled = this.busy || !this.towerId || this.reusedFrom !== null || Boolean(this.correction || this.effectiveTime.value);
+    this.readButton.disabled = this.busy || !this.towerId || Boolean(this.correction || this.effectiveTime.value);
     this.readLabel.textContent = this.referenceRead ? "Reading…" : "Read current values";
     this.readButton.setAttribute("aria-busy", String(Boolean(this.referenceRead)));
     this.towerSelect.disabled = this.busy || !this.towerId;
@@ -290,11 +270,6 @@ export class MonitoringSettingsEditor {
     if (this.busy || !this.dirty) return;
     const edits = this.edits();
     const historical = edits?.baselineEffectiveFrom !== undefined;
-    if (this.reusedFrom !== null && !historical) {
-      this.status.textContent = "Enter the verified effective time before saving the new baseline.";
-      this.effectiveTime.focus();
-      return;
-    }
     if (!edits) {
       const saved = this.storeBaselineSelection(this.correction?.from ?? null);
       this.status.textContent = saved ? "Baseline selection saved for this browser." : "This browser could not save the baseline selection.";
@@ -313,14 +288,6 @@ export class MonitoringSettingsEditor {
       this.status.textContent = "Enter a confirmed baseline time at or before the current time (UTC+7).";
       return;
     }
-    if (this.reusedFrom !== null) {
-      const source = MeasurementPeriods.selectedSettings(this.monitoring, this.reusedFrom, this.towerId).policy;
-      const target = MeasurementPeriods.selectedSettings(this.monitoring, edits.baselineEffectiveFrom, this.towerId).policy;
-      if (!target.firmware || source.coordinateConvention !== target.coordinateConvention) {
-        this.status.textContent = "Enter a time in a verified period with the same X/Y convention, or add baseline values measured for that period.";
-        return;
-      }
-    }
     const changes = MonitoringSettings.writeChanges(historical ? { ...edits, historicalBaseline: {
       confirmed: true, ...(this.correction ? { corrects: this.correction.from } : {})
     } } : edits);
@@ -330,7 +297,7 @@ export class MonitoringSettingsEditor {
     }
     const historyNotice = changes.historicalBaseline?.corrects !== undefined ? " Historical baseline time corrected."
       : historical ? " Historical baseline added." : "";
-    const selection = historical && (this.correction || this.reusedFrom !== null) ? changes.baselineEffectiveFrom
+    const selection = historical && this.correction ? changes.baselineEffectiveFrom
       : this.selectionChanged() ? this.correction?.from ?? null : undefined;
     await this.writeSettings(changes, "Saving settings…", `Settings saved for ${this.towerId}.${historyNotice}`, selection);
   }
@@ -342,7 +309,7 @@ export class MonitoringSettingsEditor {
     if (!this.document.defaultView.confirm(`Delete the ${time} (UTC+7) baseline for ${this.towerId}? Physical Tilt for affected readings may change.`)) return;
     await this.writeSettings({ removeBaselineFrom: from }, "Deleting baseline…", `Baseline deleted for ${this.towerId}.`,
       from === this.savedBaselineFrom ? null : undefined);
-    if (this.active && this.historyActions.hidden) this.historySelect.focus();
+    if (this.active && this.deleteButton.hidden) this.historySelect.focus();
   }
 
   async writeSettings(changes, pendingMessage, successMessage, selection) {

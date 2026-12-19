@@ -170,12 +170,13 @@
   gap: 12px;
 }
 
-.settings-baseline-actions:not([hidden]) {
+.settings-baseline-delete {
   grid-column: 1 / -1;
-  display: flex;
-  flex-wrap: wrap;
-  justify-content: flex-end;
-  gap: 8px;
+  justify-self: end;
+}
+
+.settings-baseline-delete[hidden] {
+  display: none;
 }
 
 #baselineSavedTime {
