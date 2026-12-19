@@ -12,7 +12,7 @@
   <link rel="stylesheet" href="./css/dashboard.css?v=20260901.1" />
   <link rel="stylesheet" href="./css/list.css?v=20261220.15" />
   <link rel="stylesheet" href="./css/alerts.css?v=20261220.16" />
-  <link rel="stylesheet" href="./css/towers.css?v=20261220.20" />
+  <link rel="stylesheet" href="./css/towers.css?v=20261220.21" />
   <link rel="stylesheet" href="./css/settings.css?v=20261220.10" />
 </head>
 <body class="dashboard-loading" data-page="dashboard">
@@ -335,15 +335,9 @@
                       aria-describedby="towerVectorInteractionHint"
                       aria-label="Interactive three-axis visualization of the selected tower orientation"
                     ></canvas>
-                    <p class="sr-only" id="towerVectorInteractionHint">Drag to rotate around Z. Use the mouse wheel or plus and minus keys to zoom. Press Home to reset. Small angles are enlarged in the drawing.</p>
+                    <p class="sr-only" id="towerVectorInteractionHint">Drag or use the arrow keys to rotate. Pinch, scroll, or press plus and minus to zoom. Press Home to restore the default view. Small angles are enlarged in the drawing.</p>
                     <p class="tower-chart-fallback" id="towerVectorFallback" hidden></p>
                     <div class="tower-chart-loading" id="towerVectorLoading" aria-hidden="true" hidden><span></span><p>Updating orientation…</p></div>
-                    <div class="tower-vector-controls" role="group" aria-label="Orientation view controls">
-                      <button id="towerVectorZoomOut" type="button" aria-label="Zoom out" title="Zoom out" disabled>−</button>
-                      <output id="towerVectorZoomLevel" aria-label="Zoom level">120%</output>
-                      <button id="towerVectorZoomIn" type="button" aria-label="Zoom in" title="Zoom in" disabled>+</button>
-                      <button id="towerVectorReset" type="button" aria-label="Reset orientation view" disabled>Reset</button>
-                    </div>
                   </div>
                   <div class="tower-orientation-side">
                     <dl class="tower-orientation-summary">
@@ -790,6 +784,6 @@
     <span id="dashboardToastMessage"></span>
   </div>
 
-  <script type="module" src="./js/app.js?v=20261220.20"></script>
+  <script type="module" src="./js/app.js?v=20261220.21"></script>
 </body>
 </html>

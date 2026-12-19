@@ -16,7 +16,7 @@ const VIEW = Object.freeze({
   dragRange: 180,
   groundDepth: 0.44,
   verticalScale: 1.55,
-  defaultZoom: 1.2,
+  defaultZoom: 1.4,
   minimumZoom: 0.7,
   maximumZoom: 1.5,
   zoomStep: 0.1
@@ -81,16 +81,13 @@ export class TowerVectorChart {
     this.window = browserWindow;
     this.canvas = documentRef.getElementById("towerVectorCanvas");
     this.fallback = documentRef.getElementById("towerVectorFallback");
-    this.zoomOutButton = documentRef.getElementById("towerVectorZoomOut");
-    this.zoomInButton = documentRef.getElementById("towerVectorZoomIn");
-    this.zoomLabel = documentRef.getElementById("towerVectorZoomLevel");
-    this.resetButton = documentRef.getElementById("towerVectorReset");
     this.viewModel = null;
     this.period = "day";
     this.renderSignature = "";
     this.viewAzimuthDegrees = VIEW.defaultAzimuth;
     this.zoomLevel = VIEW.defaultZoom;
     this.pointerDrag = null;
+    this.pinch = null;
     this.drawFrame = null;
     this.resizeObserver = null;
     this.abortController = new this.window.AbortController();
@@ -107,9 +104,6 @@ export class TowerVectorChart {
   }
 
   bindInteraction() {
-    this.listen(this.zoomOutButton, "click", () => this.changeZoom(-VIEW.zoomStep));
-    this.listen(this.zoomInButton, "click", () => this.changeZoom(VIEW.zoomStep));
-    this.listen(this.resetButton, "click", () => this.resetView());
     this.listen(this.canvas, "pointerdown", (event) => this.startPointerDrag(event));
     this.listen(this.canvas, "pointermove", (event) => this.movePointerDrag(event));
     this.listen(this.canvas, "pointerup", (event) => this.endPointerDrag(event));
@@ -117,6 +111,10 @@ export class TowerVectorChart {
     this.listen(this.canvas, "lostpointercapture", () => this.clearPointerDrag());
     this.listen(this.canvas, "keydown", (event) => this.handleKeydown(event));
     this.listen(this.canvas, "wheel", (event) => this.handleWheel(event), { passive: false });
+    this.listen(this.canvas, "touchstart", (event) => this.handlePinch(event), { passive: true });
+    this.listen(this.canvas, "touchmove", (event) => this.handlePinch(event), { passive: true });
+    this.listen(this.canvas, "touchend", () => { this.pinch = null; });
+    this.listen(this.canvas, "touchcancel", () => { this.pinch = null; });
   }
 
   observeSize() {
@@ -182,19 +180,9 @@ export class TowerVectorChart {
       : Number.isFinite(absolute) ? `Absolute tilt from +Z ${absolute.toFixed(2)} degrees.`
       : "Orientation unavailable.";
     const zoom = Math.round(this.zoomLevel * 100);
-    const available = Boolean(this.viewModel?.currentVector);
-    const focusedControl = this.document.activeElement;
-    if (this.zoomOutButton) this.zoomOutButton.disabled = !available || this.zoomLevel <= VIEW.minimumZoom + 0.001;
-    if (this.zoomInButton) this.zoomInButton.disabled = !available || this.zoomLevel >= VIEW.maximumZoom - 0.001;
-    if (available && focusedControl?.disabled
-        && (focusedControl === this.zoomOutButton || focusedControl === this.zoomInButton)) {
-      this.canvas.focus({ preventScroll: true });
-    }
-    if (this.resetButton) this.resetButton.disabled = !available;
-    if (this.zoomLabel) this.zoomLabel.textContent = `${zoom}%`;
     this.canvas.setAttribute(
       "aria-label",
-      `Interactive three-axis orientation for the selected ${this.period} period. ${orientation} View ${angle} degrees around Z. Zoom ${zoom} percent. Drag horizontally to rotate the camera. Use the zoom controls, plus and minus keys, or mouse wheel to zoom.`
+      `Interactive three-axis orientation for the selected ${this.period} period. ${orientation} View ${angle} degrees around Z. Zoom ${zoom} percent.`
     );
   }
 
@@ -244,6 +232,21 @@ export class TowerVectorChart {
   clearPointerDrag() {
     this.pointerDrag = null;
     this.canvas?.classList.remove("is-dragging");
+  }
+
+  handlePinch(event) {
+    if (!this.viewModel?.currentVector || event.targetTouches.length !== 2) {
+      this.pinch = null;
+      return;
+    }
+    const [first, second] = event.targetTouches;
+    const distance = Math.max(1, Math.hypot(first.clientX - second.clientX, first.clientY - second.clientY));
+    if (event.type === "touchstart" || !this.pinch) {
+      this.clearPointerDrag();
+      this.pinch = { distance, zoom: this.zoomLevel };
+      return;
+    }
+    this.setZoom(this.pinch.zoom * distance / this.pinch.distance);
   }
 
   handleKeydown(event) {

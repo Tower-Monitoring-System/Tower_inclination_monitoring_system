@@ -805,56 +805,6 @@
   outline-offset: -4px;
 }
 
-.tower-vector-controls {
-  position: absolute;
-  inset: 4px 4px auto auto;
-  display: flex;
-  align-items: center;
-  gap: 3px;
-  padding: 3px;
-  border: 1px solid var(--border);
-  border-radius: 8px;
-  color: var(--text-strong);
-  background: #fff;
-  font-size: 0.68rem;
-  font-weight: 700;
-  visibility: hidden;
-  pointer-events: none;
-}
-
-.tower-vector-wrap:focus-within .tower-vector-controls {
-  visibility: visible;
-  pointer-events: auto;
-}
-
-.tower-vector-controls button {
-  min-width: 32px;
-  min-height: 32px;
-  padding: 0 5px;
-  border: 1px solid var(--border);
-  border-radius: 5px;
-  color: inherit;
-  background: #fff;
-  font: inherit;
-  cursor: pointer;
-}
-
-.tower-vector-controls button:hover:not(:disabled) {
-  color: var(--primary-strong);
-  background: var(--primary-soft);
-}
-
-.tower-vector-controls button:disabled {
-  opacity: 0.45;
-  cursor: default;
-}
-
-.tower-vector-controls output {
-  min-width: 34px;
-  text-align: center;
-  font-variant-numeric: tabular-nums;
-}
-
 .tower-orientation-side {
   align-self: center;
   min-width: 0;

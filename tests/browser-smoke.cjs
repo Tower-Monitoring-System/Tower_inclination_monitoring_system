@@ -295,22 +295,18 @@ async function assertStableTowerCharts(page) {
     await page.waitForFunction(() => window.orientationLabels.includes('Initial reference'));
     assert.equal(await page.locator('#towerBaselineLegend').isVisible(), true);
     const vectorCanvas = page.locator('#towerVectorCanvas');
-    const controls = page.getByRole('group', { name: 'Orientation view controls', includeHidden: true });
-    const zoomIn = controls.getByRole('button', { name: 'Zoom in' });
     const canvasFrame = () => page.evaluate(async () => {
       await new Promise(resolve => requestAnimationFrame(resolve));
       return { pivot: window.orientationPivot, height: window.orientationPivot.y - window.orientationZLabel - 7 };
     });
-    assert.equal(await controls.isVisible(), false);
     await vectorCanvas.focus();
-    assert.equal(await controls.isVisible(), true);
-    assert.equal(await controls.locator('output').textContent(), '120%');
+    assert.match(await vectorCanvas.getAttribute('aria-label'), /Zoom 140 percent/);
     const normal = await canvasFrame();
-    for (let step = 0; step < 3; step++) await zoomIn.click();
-    assert.equal(await zoomIn.isDisabled(), true);
-    assert.equal(await controls.locator('output').textContent(), '150%');
+    await vectorCanvas.press('Equal');
+    assert.match(await vectorCanvas.getAttribute('aria-label'), /Zoom 150 percent/);
+    assert.equal(await page.locator('.tower-vector-wrap :is(button, output)').count(), 0);
     const zoomed = await canvasFrame();
-    assert.ok(Math.abs(zoomed.height / normal.height - 150 / 120) < 0.001);
+    assert.ok(Math.abs(zoomed.height / normal.height - 150 / 140) < 0.001);
 
     await vectorCanvas.scrollIntoViewIfNeeded();
     const bounds = await vectorCanvas.boundingBox();
@@ -336,12 +332,13 @@ async function assertStableTowerCharts(page) {
     if (screenshots) {
       await page.locator('.vector-card').screenshot({ path: path.join(screenshots, 'tower-orientation-fitted.png') });
     }
-    await controls.getByRole('button', { name: 'Reset orientation view' }).click();
-    assert.match(await vectorCanvas.getAttribute('aria-label'), /View 325 degrees.*Zoom 120 percent/);
+    await vectorCanvas.press('Home');
+    assert.match(await vectorCanvas.getAttribute('aria-label'), /View 325 degrees.*Zoom 140 percent/);
     await vectorCanvas.dispatchEvent('wheel', { deltaY: -80, cancelable: true });
-    assert.equal(await controls.locator('output').textContent(), '130%');
+    assert.match(await vectorCanvas.getAttribute('aria-label'), /Zoom 150 percent/);
     await vectorCanvas.press('Minus');
-    assert.equal(await controls.locator('output').textContent(), '120%');
+    assert.match(await vectorCanvas.getAttribute('aria-label'), /Zoom 140 percent/);
+    await vectorCanvas.blur();
     await page.setViewportSize({ width: 1920, height: 900 });
     await assertStableTowerCharts(page);
     assert.ok(await page.locator('.tower-charts-grid').evaluate(grid => {
@@ -493,9 +490,6 @@ async function assertStableTowerCharts(page) {
     });
     assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth));
     await assertStableTowerCharts(page);
-    await vectorCanvas.click();
-    await zoomIn.click();
-    assert.equal(await controls.locator('output').textContent(), '130%');
     assert.ok(await vectorCanvas.evaluate(canvas => {
       const plot = canvas.getBoundingClientRect();
       const layout = canvas.closest('.tower-vector-layout');
@@ -503,10 +497,32 @@ async function assertStableTowerCharts(page) {
       const status = layout.querySelector('.tower-orientation-side').getBoundingClientRect();
       return axes.bottom < plot.top && plot.bottom < status.top && plot.width === axes.width;
     }), 'mobile layout keeps readings above the plot and orientation status below');
-    const resetOrientation = controls.getByRole('button', { name: 'Reset orientation view' });
-    await resetOrientation.click();
-    await resetOrientation.blur();
-    assert.equal(await controls.isVisible(), false);
+    await vectorCanvas.scrollIntoViewIfNeeded();
+    const mobilePlot = await vectorCanvas.boundingBox();
+    const touch = await context.newCDPSession(page);
+    await touch.send('Emulation.setTouchEmulationEnabled', { enabled: true, maxTouchPoints: 2 });
+    const centerX = mobilePlot.x + mobilePlot.width / 2;
+    const centerY = mobilePlot.y + mobilePlot.height / 2;
+    const fingers = gap => [
+      { x: centerX - gap / 2, y: centerY, id: 1 },
+      { x: centerX + gap / 2, y: centerY, id: 2 }
+    ];
+    const startFingers = fingers(80);
+    const mobileDefault = await canvasFrame();
+    await touch.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [startFingers[0]] });
+    await touch.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: startFingers });
+    await touch.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: fingers(64) });
+    await page.waitForFunction(() => document.getElementById('towerVectorCanvas').ariaLabel.includes('Zoom 112 percent'));
+    assert.match(await vectorCanvas.getAttribute('aria-label'), /View 325 degrees.*Zoom 112 percent/);
+    await touch.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: fingers(96) });
+    await page.waitForFunction(() => document.getElementById('towerVectorCanvas').ariaLabel.includes('Zoom 150 percent'));
+    assert.match(await vectorCanvas.getAttribute('aria-label'), /View 325 degrees.*Zoom 150 percent/);
+    assert.ok((await canvasFrame()).height > mobileDefault.height);
+    await touch.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+    await touch.send('Emulation.setTouchEmulationEnabled', { enabled: false });
+    await touch.detach();
+    await vectorCanvas.press('Home');
+    await vectorCanvas.blur();
     if (screenshots) {
       await page.waitForFunction(() => !document.querySelector('#dashboardToast').classList.contains('is-visible'));
       await page.mouse.move(0, 0);
