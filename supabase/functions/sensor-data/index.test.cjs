@@ -214,6 +214,30 @@ test('authenticated monitoring metadata is allowlisted, tower-scoped, and histor
   assert.equal(JSON.stringify(allowed).includes('must-stay-upstream'), false);
 });
 
+test('historical baseline writes require an authenticated owner and explicit confirmation', async () => {
+  const h = harness();
+  const towerId = 'TWR-01';
+  h.env.SENSOR_MONITORING_WRITE_SECRET = 'test-history-owner-write-secret-00000';
+  const changes = { baseline: { x: 1, y: 0 }, baselineEffectiveFrom: 2000,
+    historicalBaseline: { confirmed: true, corrects: 1000 } };
+  const action = { action: 'write-monitoring', revision: 1, changes };
+  const denied = await h.request(towerId, 'operator', undefined, action);
+  assert.equal(denied.status, 403);
+  assert.equal((await denied.json()).errorCode, 'BASELINE_HISTORY_FORBIDDEN');
+  const unconfirmed = await h.request(towerId, 'owner', undefined, { ...action,
+    changes: { baseline: changes.baseline, baselineEffectiveFrom: changes.baselineEffectiveFrom } });
+  assert.equal(unconfirmed.status, 400);
+  assert.equal(h.requests.length, 0);
+  h.respond((_url, options) => {
+    assert.deepEqual(JSON.parse(options.body).changes, changes);
+    return new Response(JSON.stringify({ ok: false, errorCode: 'BASELINE_EFFECTIVE_TIME',
+      error: 'A time correction cannot move the baseline past another saved baseline.' }));
+  });
+  const conflict = await h.request(towerId, 'owner', undefined, action);
+  assert.equal(conflict.status, 400);
+  assert.match((await conflict.json()).error, /past another saved baseline/);
+});
+
 test("monitoring updates require an operator, forward a distinct server secret and invalidate read cache", async () => {
   const h = harness();
   const towerId = 'TWR-01';

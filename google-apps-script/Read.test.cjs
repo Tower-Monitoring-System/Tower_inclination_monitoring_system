@@ -381,11 +381,12 @@ test('a confirmed baseline time is tied to an independently verified firmware pe
   const request = { token: 'secret', writeToken, towerId: 'TWR-01', action: 'write-monitoring', revision: 0 };
   const baseline = { x: .08, y: .14, z: .16 };
   const inclination = { x: .4, y: .4, relativeWarning: .4, relativeCritical: .8 };
-  const write = time => h.read({ ...request, changes: { baseline, baselineEffectiveFrom: time, inclination } });
+  const historicalBaseline = { confirmed: true };
+  const write = time => h.read({ ...request, changes: { baseline, baselineEffectiveFrom: time, inclination, historicalBaseline } });
   assert.equal(write(firmwareFrom - 1000).ok, false);
   assert.equal(write(now + 1000).errorCode, 'BASELINE_EFFECTIVE_TIME');
   assert.equal(write(baselineEffectiveFrom).ok, true);
-  assert.equal(h.read({ ...request, revision: 1, changes: { baseline, baselineEffectiveFrom } }).errorCode, 'BASELINE_EFFECTIVE_TIME');
+  assert.equal(h.read({ ...request, revision: 1, changes: { baseline, baselineEffectiveFrom, historicalBaseline } }).errorCode, 'BASELINE_EFFECTIVE_TIME');
   const reopened = harness([sample(1)], headers, true);
   Object.assign(reopened.properties, h.properties);
   reopened.context.Date = h.context.Date;
@@ -402,6 +403,69 @@ test('a confirmed baseline time is tied to an independently verified firmware pe
   assert.deepEqual(evaluated, [
     { baseline: null, warning: 0.30 }, { baseline, warning: 0.30 }, { baseline, warning: 0.40 }
   ]);
+});
+
+test('historical baseline insertions and time corrections preserve neighbors, firmware scopes and saved records', () => {
+  const h = harness([sample(1)], headers, true);
+  const towerId = 'TWR-01';
+  const writeToken = 'historical-reference-write-secret-00000';
+  h.properties.SENSOR_MONITORING_WRITE_SECRET = writeToken;
+  const start = Date.parse('2026-11-01T00:00:00+07:00');
+  const now = start + 20_000;
+  const t = seconds => start + seconds * 1000;
+  h.context.Date = class FixedDate extends Date { static now() { return now; } };
+  const raw = { firmware: 'past-build', coordinateConvention: 'roll-principal-pitch', zConvention: 'yaw',
+    aggregation: 'raw', effectiveFrom: start, effectiveThrough: t(9), closeOpenPeriod: false };
+  const request = { token: 'secret', writeToken, towerId, action: 'write-monitoring' };
+  const write = (revision, changes) => h.read({ ...request, revision, changes });
+  assert.equal(write(0, { period: raw }).ok, true);
+  assert.equal(write(1, { period: { ...raw, firmware: 'new-build', coordinateConvention: 'roll-folded-pitch',
+    effectiveFrom: t(12), effectiveThrough: null } }).ok, true);
+  const before = h.read();
+  const confirmed = (revision, from, x, corrects) => write(revision, {
+    baseline: { x, y: 0 }, baselineEffectiveFrom: from,
+    historicalBaseline: { confirmed: true, ...(corrects === undefined ? {} : { corrects }) }
+  });
+  assert.equal(confirmed(0, t(7), 7).ok, true);
+  assert.equal(confirmed(1, t(3), 3).ok, true);
+  assert.equal(confirmed(2, t(13), 13).ok, true);
+  const key = 'SENSOR_MONITORING_SETTINGS:' + towerId;
+  const original = JSON.parse(h.properties[key]);
+  assert.match(write(3, { baseline: { x: 3, y: 0 }, baselineEffectiveFrom: t(4) }).error, /Confirm/);
+  assert.match(confirmed(3, t(7), 3).error, /already starts/);
+  assert.match(confirmed(3, t(8), 3, t(3)).error, /past another/);
+  assert.match(confirmed(3, t(14), 3, t(3)).error, /firmware period/);
+  assert.match(confirmed(3, t(4), 4, t(3)).error, /retain the saved baseline values/);
+  assert.equal(confirmed(3, t(11), 3).ok, false, 'unverified gap');
+  assert.equal(confirmed(3, t(21), 3).errorCode, 'BASELINE_EFFECTIVE_TIME');
+  assert.match(confirmed(3, Date.parse('2026-09-09T00:00:00+07:00'), 3).error, /protected catalog baseline/);
+  assert.equal(confirmed(2, t(4), 3, t(3)).errorCode, 'SETTINGS_CONFLICT');
+  assert.deepEqual(JSON.parse(h.properties[key]), original);
+
+  const corrected = confirmed(3, t(4), 3, t(3));
+  assert.equal(corrected.ok, true, corrected.error);
+  const written = JSON.parse(h.properties[key]);
+  assert.deepEqual(written.slice(0, 3), original);
+  assert.equal(written[3].baselineCorrectionOf, t(3));
+  assert.equal(corrected.meta.monitoring.settings.baselineEffectiveFrom, t(13));
+  assert.deepEqual(corrected.meta.monitoring.settings.baselineHistory.map(item => item.from).sort(), [t(4), t(7), t(13)]);
+  assert.deepEqual(h.read().data, before.data);
+  assert.deepEqual(h.read().meta.monitoring.measurementPeriods, before.meta.monitoring.measurementPeriods);
+  const otherTower = harness([], undefined, false, 'TWR-02');
+  Object.assign(otherTower.properties, h.properties);
+  assert.equal(otherTower.read().meta.monitoring.settingsRevisions, undefined);
+
+  const reopened = harness([sample(1)], headers, true);
+  Object.assign(reopened.properties, h.properties);
+  reopened.context.Date = h.context.Date;
+  Object.assign(reopened.context, { monitoring: reopened.read().meta.monitoring, now,
+    times: [t(3), t(4), t(6), t(7), t(9), t(10), t(12), t(13)] });
+  const physical = JSON.parse(vm.runInContext(`JSON.stringify(times.map(timestamp => {
+    const value = MeasurementPeriods.evaluate({ timestamp, x: 10, y: 0, z: 4 }, monitoring, now, "TWR-01");
+    return value.orientation?.relativeTiltDegrees == null ? null : Math.round(value.orientation.relativeTiltDegrees);
+  }))`, reopened.context));
+  assert.deepEqual(physical, [null, 7, 7, 3, 3, null, null, 3]);
+  assert.equal(confirmed(4, t(3), 3, t(4)).ok, true, 'a later correction can restore an earlier effective time');
 });
 
 test('bounded history queries page past 20000 rows, excluding future samples and retaining the last valid duplicate', () => {

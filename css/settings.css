@@ -160,6 +160,24 @@
   cursor: pointer;
 }
 
+.settings-baseline-history:not([hidden]) {
+  display: grid;
+  gap: 12px;
+}
+
+#baselineConfirmationField:not([hidden]) {
+  display: flex;
+  align-items: start;
+  gap: 8px;
+  color: #284263;
+  font-size: 0.72rem;
+}
+
+#baselineHistoryConfirmed {
+  flex: none;
+  margin-top: 2px;
+}
+
 .settings-field > input:focus,
 .settings-field > select:focus,
 .settings-battery-control > input:focus {
@@ -180,6 +198,10 @@
   font-size: 0.56rem;
   font-weight: 650;
   line-height: 1.35;
+}
+
+#baselineEffectiveHelp {
+  color: var(--muted);
 }
 
 .settings-current-values {

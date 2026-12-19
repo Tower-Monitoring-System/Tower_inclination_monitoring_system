@@ -1,7 +1,7 @@
 import { localDateTime, MONITORING_DATE_TIME } from "../logic/monitoringTime.js";
 import { GravityTilt } from "../logic/gravityTilt.js?v=20261220.12";
-import { MeasurementPeriods } from "../logic/historyPeriods.js?v=20261220.12";
-import { MonitoringSettings } from "../logic/monitoringSettings.js?v=20261220.12";
+import { MeasurementPeriods } from "../logic/historyPeriods.js?v=20261220.24";
+import { MonitoringSettings } from "../logic/monitoringSettings.js?v=20261220.24";
 import { renderTowerSelect, resolveSelectedTowerId } from "../logic/towerSelection.js";
 
 export function latestReferenceSample({ readings, meta }, towerId, now = Date.now()) {
@@ -48,9 +48,14 @@ const sampleTime = new Intl.DateTimeFormat("en-GB", {
 });
 
 export class MonitoringSettingsEditor {
-  constructor(service, documentRef, signal) {
+  constructor(service, documentRef, signal, canEditBaselineHistory) {
     this.service = service;
     this.effectiveTime = documentRef.getElementById("baselineEffectiveTime");
+    this.historyFields = documentRef.getElementById("baselineHistoryFields");
+    this.historySelect = documentRef.getElementById("baselineHistory");
+    this.confirmationField = documentRef.getElementById("baselineConfirmationField");
+    this.confirmation = documentRef.getElementById("baselineHistoryConfirmed");
+    this.canEditBaselineHistory = canEditBaselineHistory;
     this.savedTime = documentRef.getElementById("baselineSavedTime");
     this.fields = [...documentRef.querySelectorAll("[data-monitoring-value]")];
     this.document = documentRef;
@@ -69,13 +74,30 @@ export class MonitoringSettingsEditor {
       input.addEventListener("input", () => {
         this.dirty = Boolean(this.edits());
         this.status.textContent = "";
-        if (input.dataset.monitoringValue.startsWith("baseline.")) this.readStatus.textContent = "";
+        if (input.dataset.monitoringValue.startsWith("baseline.")) {
+          this.readStatus.textContent = "";
+          this.confirmation.checked = false;
+        }
         this.updateControls();
       }, { signal });
     }
     this.effectiveTime.addEventListener("input", () => {
+      this.confirmation.checked = false;
       this.dirty = Boolean(this.edits());
       this.status.textContent = "";
+      this.updateControls();
+    }, { signal });
+    this.historySelect.addEventListener("change", () => {
+      this.correction = this.historySelect.value === "" ? null : this.settings.baselineHistory[Number(this.historySelect.value)];
+      this.effectiveTime.value = "";
+      this.confirmation.checked = false;
+      this.readStatus.textContent = "";
+      this.status.textContent = "";
+      for (const field of this.fields) {
+        const [group, axis] = field.dataset.monitoringValue.split(".");
+        if (group === "baseline") field.value = (this.correction?.baseline ?? this.settings.baseline)?.[axis] ?? "";
+      }
+      this.dirty = Boolean(this.edits());
       this.updateControls();
     }, { signal });
     this.saveButton.addEventListener("click", () => void this.save(), { signal });
@@ -124,10 +146,17 @@ export class MonitoringSettingsEditor {
 
   loadSnapshot(monitoring) {
     this.settings = monitoring?.settings ?? null;
+    this.correction = null;
+    this.confirmation.checked = false;
+    this.historyFields.hidden = !this.canEditBaselineHistory || !Array.isArray(this.settings?.baselineHistory);
+    this.historySelect.replaceChildren(new Option("Add a baseline", ""));
+    this.settings?.baselineHistory?.forEach(({ from, firmware }, index) => {
+      this.historySelect.add(new Option(`Correct ${MONITORING_DATE_TIME.format(from)} · ${firmware}`, String(index)));
+    });
     this.effectiveTime.value = "";
     this.savedTime.hidden = !Number.isFinite(this.settings?.baselineEffectiveFrom);
     this.savedTime.textContent = this.savedTime.hidden ? "" :
-      `Saved baseline effective ${MONITORING_DATE_TIME.format(this.settings.baselineEffectiveFrom)} (UTC+7)`;
+      `Current baseline effective ${MONITORING_DATE_TIME.format(this.settings.baselineEffectiveFrom)} (UTC+7)`;
     for (const field of this.fields) {
       const [group, axis] = field.dataset.monitoringValue.split(".");
       field.value = (this.settings ?? monitoring)?.[group]?.[axis] ?? "";
@@ -150,7 +179,7 @@ export class MonitoringSettingsEditor {
       if (value !== (this.settings[group]?.[axis] ?? null)) changedGroups.add(group);
     }
     const explicitTime = this.effectiveTime.value;
-    if (explicitTime || this.effectiveTime.validity.badInput) changedGroups.add("baseline");
+    if (explicitTime || this.effectiveTime.validity.badInput || this.correction) changedGroups.add("baseline");
     if (!changedGroups.size) return null;
     const edits = Object.fromEntries([...changedGroups].map(group => [group, draft[group]]));
     if (explicitTime || this.effectiveTime.validity.badInput) {
@@ -162,11 +191,15 @@ export class MonitoringSettingsEditor {
 
   updateControls() {
     const disabled = this.busy || !this.settings?.writeEnabled;
-    for (const input of this.fields) input.disabled = disabled;
-    this.effectiveTime.disabled = disabled;
+    for (const input of this.fields) input.disabled = disabled ||
+      (Boolean(this.correction) && input.dataset.monitoringValue.startsWith("baseline."));
+    this.effectiveTime.disabled = disabled || this.historyFields.hidden;
+    this.historySelect.disabled = disabled || this.historyFields.hidden;
+    this.confirmationField.hidden = this.historyFields.hidden || !(this.correction || this.effectiveTime.value);
+    this.confirmation.disabled = disabled || this.confirmationField.hidden;
     this.saveButton.disabled = disabled || !this.dirty;
     this.reloadButton.disabled = this.busy || !this.towerId;
-    this.readButton.disabled = this.busy || !this.towerId;
+    this.readButton.disabled = this.busy || !this.towerId || Boolean(this.correction || this.effectiveTime.value);
     this.readLabel.textContent = this.referenceRead ? "Reading…" : "Read current values";
     this.readButton.setAttribute("aria-busy", String(Boolean(this.referenceRead)));
     this.towerSelect.disabled = this.busy || !this.towerId;
@@ -193,16 +226,25 @@ export class MonitoringSettingsEditor {
   async save() {
     if (this.busy || !this.dirty) return;
     const edits = this.edits();
-    if (edits?.baseline && (!MonitoringSettings.baseline(edits.baseline) || edits.baseline.z === null)) {
-      this.status.textContent = "Enter Initial X and Y from −180° to 180° and Initial Z from 0° to 180° using Set baseline on the Node.";
+    const historical = this.correction || edits?.baselineEffectiveFrom !== undefined;
+    if (edits?.baseline && (!MonitoringSettings.baseline(edits.baseline) || (!historical && edits.baseline.z === null))) {
+      this.status.textContent = historical
+        ? "Enter verified Initial X and Y. Initial Z is optional and must be from 0° to 180° if supplied."
+        : "Enter Initial X and Y from −180° to 180° and Initial Z from 0° to 180° using Set baseline on the Node.";
       return;
     }
-    if (edits?.baselineEffectiveFrom !== undefined &&
+    if (historical &&
         (!Number.isFinite(edits.baselineEffectiveFrom) || edits.baselineEffectiveFrom > Date.now())) {
       this.status.textContent = "Enter a confirmed baseline time at or before the current time (UTC+7).";
       return;
     }
-    const changes = MonitoringSettings.changes(edits);
+    if (historical && !this.confirmation.checked) {
+      this.status.textContent = "Confirm the baseline values and effective time before saving.";
+      return;
+    }
+    const changes = MonitoringSettings.writeChanges(historical ? { ...edits, historicalBaseline: {
+      confirmed: true, ...(this.correction ? { corrects: this.correction.from } : {})
+    } } : edits);
     if (!changes) {
       this.status.textContent = "Check the warning limits. Relative Critical must exceed Relative Warning.";
       return;
@@ -215,7 +257,9 @@ export class MonitoringSettingsEditor {
       this.dirty = false;
       this.readStatus.textContent = "";
       this.loadSnapshot(monitoring);
-      this.status.textContent = "Settings saved for " + this.towerId + ".";
+      const historyNotice = changes.historicalBaseline?.corrects !== undefined ? " Historical baseline time corrected."
+        : historical ? " Historical baseline added." : "";
+      this.status.textContent = `Settings saved for ${this.towerId}.${historyNotice}`;
     } catch (error) {
       this.status.textContent = error.message;
     } finally {

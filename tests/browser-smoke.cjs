@@ -17,7 +17,7 @@ const sdk = `export function createClient() {
     onAuthStateChange() { return { data: { subscription: { unsubscribe() {} } } }; },
     async signOut() { return {}; }
   }, from() { return { select() { return this; }, eq() { return this; },
-    async maybeSingle() { return { data: { id: 'smoke-user', username: 'smoke', display_name: 'Smoke Test', role: 'operator' } }; }
+    async maybeSingle() { return { data: { id: 'smoke-user', username: 'smoke', display_name: 'Smoke Test', role: 'owner' } }; }
   }; } };
 }`;
 new (require('node:vm').Script)(sdk.replace('export function', 'function'));
@@ -85,7 +85,7 @@ async function assertStableTowerCharts(page) {
   monitoring.measurementPeriods = JSON.parse(vm.runInNewContext(
     appsScript + '\nJSON.stringify(getMeasurementPeriods_({ getProperty: () => null }, "TWR-01"));'
   ));
-  monitoring.settings = { revision: 0, writeEnabled: true, baseline: monitoring.baseline, inclination: monitoring.inclination };
+  monitoring.settings = { revision: 0, writeEnabled: true, baseline: monitoring.baseline, inclination: monitoring.inclination, baselineHistory: [] };
   const otherMonitoring = {
     measurementPeriods: [{ towerId: 'TWR-02', firmware: 'verified-test-node',
       effectiveFrom: monitoring.coordinateFrom, effectiveThrough: Date.parse('2026-10-07T10:08:45+07:00'),
@@ -146,7 +146,7 @@ async function assertStableTowerCharts(page) {
         const request = route.request().postDataJSON();
         const { towerId } = request;
         if (backend) {
-          const result = await backend.request(towerId, 'operator', backendOrigin, request);
+          const result = await backend.request(towerId, 'owner', backendOrigin, request);
           return route.fulfill({ status: result.status, contentType: 'application/json', headers: cors, body: await result.text() });
         }
         if (request.action === 'write-monitoring') {
@@ -158,6 +158,11 @@ async function assertStableTowerCharts(page) {
                 error: 'No verified X/Y convention is active. Ask an administrator to review this tower’s measurement period.' }) });
           }
           target.settings = { ...target.settings, ...request.changes, revision: request.revision + 1 };
+          if (request.changes.baselineEffectiveFrom !== undefined) {
+            target.settings.baselineHistory = target.settings.baselineHistory.filter(item =>
+              item.from !== request.changes.historicalBaseline.corrects).concat({ from: request.changes.baselineEffectiveFrom,
+              baseline: request.changes.baseline, firmware: 'node-folded-pitch-spatial-tilt' });
+          }
           return route.fulfill({ contentType: 'application/json', headers: { 'Access-Control-Allow-Origin': '*' },
             body: JSON.stringify({ ok: true, meta: { action: request.action, towerId, monitoring: target } }) });
         }
@@ -378,7 +383,7 @@ async function assertStableTowerCharts(page) {
     assert.equal(await settings.getByText(/Advanced Settings|Measurement Metadata/).count(), 0);
     assert.equal(await settings.locator('#measurementMetadata, #saveMeasurementMetadata').count(), 0);
     assert.equal(await settings.locator('#baselineEffectiveTime').count(), 1);
-    assert.equal(await settings.locator('[data-monitoring-editor] input[type="checkbox"]').count(), 0);
+    assert.equal(await settings.locator('#baselineHistoryConfirmed').isVisible(), false);
     const latestSample = settings.locator('#settingsCurrentValues');
     assert.equal(await latestSample.textContent(), '');
     assert.equal(await latestSample.isVisible(), false);
@@ -602,6 +607,11 @@ async function assertStableTowerCharts(page) {
     await page.locator('[data-nav-target="System settings"]').first().click();
     await page.locator('#reloadMonitoringSettings').click();
     await page.locator('#baselineEffectiveTime').fill('2026-10-07T10:00:00');
+    const beforeDatedWrite = settingsWrites.length;
+    await save.click();
+    assert.equal(settingsWrites.length, beforeDatedWrite);
+    assert.match(await page.locator('#monitoringSettingsStatus').textContent(), /Confirm the baseline/);
+    await page.locator('#baselineHistoryConfirmed').check();
     await save.click();
     await page.waitForFunction(() => document.querySelector('#monitoringSettingsStatus').textContent.includes('Settings saved for TWR-01'));
     assert.equal(settingsWrites.at(-1).changes.baselineEffectiveFrom, Date.parse('2026-10-07T10:00:00+07:00'));
@@ -614,6 +624,15 @@ async function assertStableTowerCharts(page) {
     await page.locator('#baselineSavedTime').waitFor({ state: 'visible' });
     assert.match(await page.locator('#baselineSavedTime').textContent(), /07\/10\/2026.*10:00:00/);
     assert.equal(await xReference.inputValue(), '0.08');
+    await page.locator('#baselineHistory').selectOption('0');
+    assert.equal(await xReference.isDisabled(), true);
+    await page.locator('#baselineEffectiveTime').fill('2026-10-07T09:59:00');
+    await page.locator('#baselineHistoryConfirmed').check();
+    await save.click();
+    await page.waitForFunction(() => document.querySelector('#monitoringSettingsStatus').textContent.includes('Settings saved for TWR-01'));
+    assert.deepEqual(settingsWrites.at(-1).changes.historicalBaseline, {
+      confirmed: true, corrects: Date.parse('2026-10-07T10:00:00+07:00')
+    });
     // Run the real Apps Script and Edge handlers against a Sheets fixture.
     const sourceRows = paperRows.map(row => [row.Date, row.Time, row.X, row.Y, row.Z, row.Battery]);
     sourceRows.push(['2026-12-10', '08:13:17', -3, 4, 5, 13], ['2026-12-19', '09:11:52', -3, 4, 5, 13]);
@@ -627,7 +646,12 @@ async function assertStableTowerCharts(page) {
     Object.assign(gas.properties, {
       ['SENSOR_TELEMETRY_SOURCE:' + towerId]: firmware,
       ['SENSOR_MEASUREMENT_PERIODS:' + towerId]: JSON.stringify({
-        revision: 7, periods: monitoring.measurementPeriods
+        revision: 7, periods: monitoring.measurementPeriods.concat({
+          towerId, firmware: 'verified-closed-build', coordinateConvention: convention,
+          zConvention: 'structural-tilt', aggregation: 'raw', baseline: null,
+          effectiveFrom: Date.parse('2026-12-10T00:00:00+07:00'),
+          effectiveThrough: Date.parse('2026-12-10T23:59:59+07:00')
+        })
       }),
       ['SENSOR_MONITORING_SETTINGS:' + towerId]: JSON.stringify([{
         towerId, coordinateConvention: convention,
@@ -690,6 +714,42 @@ async function assertStableTowerCharts(page) {
     if (screenshots) await details.getByRole('list', { name: 'Event timeline' }).screenshot({ path: path.join(screenshots, 'alert-stale-timeline.png') });
     assert.deepEqual(gas.properties, savedProperties);
     assert.deepEqual(gas.propertyWrites, []);
+
+    const writeSecret = 'smoke-historical-baseline-write-secret';
+    gas.properties.SENSOR_MONITORING_WRITE_SECRET = writeSecret;
+    backend.env.SENSOR_MONITORING_WRITE_SECRET = writeSecret;
+    backend.advance(4000);
+    await page.locator('[data-nav-target="System settings"]').first().click();
+    await page.locator('#reloadMonitoringSettings').click();
+    await page.locator('#baselineEffectiveTime').waitFor({ state: 'visible' });
+    await xReference.fill('-3');
+    await page.locator('[data-monitoring-value="baseline.y"]').fill('4');
+    await page.locator('[data-monitoring-value="baseline.z"]').fill('5');
+    await page.locator('#baselineEffectiveTime').fill('2026-12-10T08:00:00');
+    await page.locator('#baselineHistoryConfirmed').check();
+    await save.click();
+    await page.waitForFunction(() => document.querySelector('#monitoringSettingsStatus').textContent.includes('Settings saved for TWR-01'));
+    if (screenshots) {
+      await page.locator('[data-monitoring-editor]').screenshot({ path: path.join(screenshots, 'baseline-history.png') });
+    }
+    await page.locator('[data-nav-target="Towers"]').first().click();
+    await page.locator('#towerDayPicker').fill('2026-12-10');
+    await page.waitForFunction(() => document.querySelector('#towerResultant').textContent === '0.00°');
+    await page.locator('[data-nav-target="System settings"]').first().click();
+    await page.locator('#baselineHistory').selectOption({ label: 'Correct 10/12/2026, 08:00:00 · verified-closed-build' });
+    await page.locator('#baselineEffectiveTime').fill('2026-12-10T08:20:00');
+    await page.locator('#baselineHistoryConfirmed').check();
+    await save.click();
+    await page.waitForFunction(() => document.querySelector('#monitoringSettingsStatus').textContent.includes('Settings saved for TWR-01'));
+    const persisted = JSON.parse(gas.properties['SENSOR_MONITORING_SETTINGS:' + towerId]);
+    assert.equal(persisted.length, 3);
+    assert.equal(persisted.at(-1).baselineCorrectionOf, Date.parse('2026-12-10T08:00:00+07:00'));
+    await page.locator('[data-nav-target="Towers"]').first().click();
+    await page.locator('#towerDayPicker').fill('2026-12-10');
+    await page.waitForFunction(() => document.querySelector('#towerCurrentZ').textContent === '5.00°' &&
+      document.querySelector('#towerResultant').textContent === '—');
+    await page.locator('#towerDayPicker').fill('2026-12-19');
+    await page.waitForFunction(() => document.querySelector('#towerResultant').textContent === '5.00°');
     assert.deepEqual(errors, []);
     console.log('BROWSER_SMOKE_OK: shared polling, Excel, tower management, 3D with and without baseline, history, Figure 11 workbook rows, baseline and threshold saves, desktop/mobile, Apps Script → Edge → canvas after append; source requests=' + calls.length);
   } catch (error) {

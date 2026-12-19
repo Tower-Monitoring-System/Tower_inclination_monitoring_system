@@ -1,6 +1,6 @@
 import { SETTINGS_LIMITS, mergeSystemSettings } from "../core/settingsDefaults.js?v=20261220.12";
 
-import { MonitoringSettingsEditor } from "./monitoringSettingsEditor.js?v=20261220.12";
+import { MonitoringSettingsEditor } from "./monitoringSettingsEditor.js?v=20261220.24";
 
 function setNestedValue(target, path, value) {
   const [group, field] = path.split(".");
@@ -56,7 +56,8 @@ export class SettingsPage {
     this.draft = mergeSystemSettings(this.savedSettings);
     this.validation = this.service.validate(this.draft);
     this.elements = this.collectElements();
-    this.monitoringEditor = new MonitoringSettingsEditor(options.sensorDataService, this.document, this.abortController.signal);
+    this.monitoringEditor = new MonitoringSettingsEditor(options.sensorDataService, this.document,
+      this.abortController.signal, options.canEditBaselineHistory);
 
     this.applyInputLimits();
     this.bindEvents();

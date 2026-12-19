@@ -284,9 +284,9 @@ const MeasurementPeriods = (() => {
     const revisions = configuration.settingsRevisions ?? [];
     const knownReference = revisions.some(item => item.baseline) || Boolean(configuration.baseline);
     const scope = referenceScope(configuration.measurementPeriods, towerId, reading.timestamp);
-    const scheduled = revisions.some(item => item.baseline && item.scope === scope &&
+    const scheduled = !frame && (MonitoringSettings.activeReferences(revisions).some(item => item.scope === scope &&
       MonitoringSettings.referenceStart(item) > reading.timestamp) ||
-      (Number.isFinite(configuration.baseline?.effectiveFrom) && configuration.baseline.effectiveFrom > reading.timestamp);
+      (Number.isFinite(configuration.baseline?.effectiveFrom) && configuration.baseline.effectiveFrom > reading.timestamp));
     const baselineStatus = configuration.baselineConfigError ? "configuration-error"
       : configuration.metadataUnavailable ? "sync-error"
       : !angles ? "metadata-incompatible"
@@ -431,6 +431,22 @@ const MonitoringSettings = (() => {
     return change.baselineEffectiveFrom ?? change.effectiveFrom;
   }
 
+  function activeReferences(revisions) {
+    const references = [];
+    let superseded;
+    // A correction replaces one earlier occurrence of a start, even when a later correction reuses that date.
+    for (let index = (revisions?.length ?? 0) - 1; index >= 0; index -= 1) {
+      const change = revisions[index];
+      if (!change.baseline) continue;
+      if (!superseded?.delete(JSON.stringify([change.scope, referenceStart(change)]))) references.push(change);
+      if (change.baselineCorrectionOf !== undefined) {
+        if (!superseded) superseded = new Set();
+        superseded.add(JSON.stringify([change.scope, change.baselineCorrectionOf]));
+      }
+    }
+    return references;
+  }
+
   function parseScope(scope) {
     if (typeof scope !== "string" || scope.length > 512) return null;
     if (/^unprofiled:(?:-1|[0-9]+)$/.test(scope)) return [];
@@ -476,14 +492,24 @@ const MonitoringSettings = (() => {
             (key[1] === "roll-principal-pitch" && Math.abs(edits.baseline.y) > 90)))) return null;
         const savedBinding = binding(change, towerId, key);
         if (!savedBinding) return null;
+        const correction = change.baselineCorrectionOf;
+        if (correction !== undefined) {
+          const existing = activeReferences(result).filter(item => item.scope === change.scope);
+          const targets = existing.filter(item => referenceStart(item) === correction);
+          if (!savedBinding.measurementPeriod || targets.length !== 1 || !targets[0].measurementPeriod || !Number.isSafeInteger(correction) ||
+              edits.baselineEffectiveFrom === undefined ||
+              existing.some(item => referenceStart(item) === edits.baselineEffectiveFrom) ||
+              JSON.stringify(targets[0].baseline) !== JSON.stringify(edits.baseline)) return null;
+        }
         if (Object.hasOwn(change, "automaticPeriod") &&
             (change.automaticPeriod !== true || edits.baseline.z === undefined ||
              savedBinding.measurementPeriod?.firmware !== compatibleNode.firmware ||
              savedBinding.measurementPeriod?.effectiveFrom !== change.effectiveFrom ||
              savedBinding.coordinateConvention !== compatibleNode.coordinateConvention)) return null;
         reference = { scope: change.scope, ...savedBinding,
+          ...(correction === undefined ? {} : { baselineCorrectionOf: correction }),
           ...(change.automaticPeriod ? { automaticPeriod: true } : {}) };
-      } else if (["scope", "towerId", "coordinateConvention", "measurementPeriod", "automaticPeriod"]
+      } else if (["scope", "towerId", "coordinateConvention", "measurementPeriod", "automaticPeriod", "baselineCorrectionOf"]
         .some(field => Object.hasOwn(change, field))) {
         return null;
       }
@@ -496,12 +522,19 @@ const MonitoringSettings = (() => {
   function at(revisions, timestamp, scope) {
     let reference;
     let limits;
+    for (const change of activeReferences(revisions)) {
+      const start = referenceStart(change);
+      if (change.scope === scope && start <= timestamp && (!reference || start > referenceStart(reference)) &&
+          !(Number.isFinite(change.measurementPeriod?.effectiveThrough) && change.measurementPeriod.effectiveThrough < timestamp)) {
+        reference = change;
+      }
+    }
     for (let index = (revisions?.length ?? 0) - 1; index >= 0; index -= 1) {
       const change = revisions[index];
-      if (!reference && change.baseline && referenceStart(change) <= timestamp && change.scope === scope &&
-          !(Number.isFinite(change.measurementPeriod?.effectiveThrough) && change.measurementPeriod.effectiveThrough < timestamp)) reference = change;
-      if (!limits && change.inclination && change.effectiveFrom <= timestamp) limits = change.inclination;
-      if (reference && limits) break;
+      if (change.inclination && change.effectiveFrom <= timestamp) {
+        limits = change.inclination;
+        break;
+      }
     }
     return { reference, limits };
   }
@@ -523,8 +556,15 @@ const MonitoringSettings = (() => {
   }
 
   function writeChanges(input) {
-    if (!input || !Object.hasOwn(input, "period")) return changes(input);
-    if (["baseline", "baselineEffectiveFrom", "inclination"].some(key => Object.hasOwn(input, key))) return null;
+    if (!input || !Object.hasOwn(input, "period")) {
+      const edits = changes(input);
+      if (!edits || input.historicalBaseline === undefined) return edits;
+      const { confirmed, corrects } = input.historicalBaseline ?? {};
+      if (edits.baselineEffectiveFrom === undefined || confirmed !== true ||
+          (corrects !== undefined && (!Number.isSafeInteger(corrects) || corrects < 0))) return null;
+      return { ...edits, historicalBaseline: { confirmed, ...(corrects === undefined ? {} : { corrects }) } };
+    }
+    if (["baseline", "baselineEffectiveFrom", "inclination", "historicalBaseline"].some(key => Object.hasOwn(input, key))) return null;
     const period = periodChange(input.period);
     return period ? { period } : null;
   }
@@ -545,10 +585,16 @@ const MonitoringSettings = (() => {
       ...(Number.isSafeInteger(value.baselineEffectiveFrom) && value.baselineEffectiveFrom >= 0
         ? { baselineEffectiveFrom: value.baselineEffectiveFrom } : {}),
       ...(typeof value.baselineBlocker === "string" && value.baselineBlocker.length <= 220
-        ? { baselineBlocker: value.baselineBlocker } : {}) };
+        ? { baselineBlocker: value.baselineBlocker } : {}),
+      ...(Array.isArray(value.baselineHistory) ? { baselineHistory: value.baselineHistory.flatMap(item => {
+        const angles = baseline(item?.baseline);
+        return angles && Number.isSafeInteger(item.from) && item.from >= 0 &&
+          typeof item.firmware === "string" && item.firmware.length <= 80
+          ? [{ from: item.from, firmware: item.firmware, baseline: angles }] : [];
+      }) } : {}) };
   }
 
-  return Object.freeze({ compatibleNode, baseline, inclination, changes, revisions, referenceStart, at, editor, periodChange, writeChanges, metadataEditor, writeRevision });
+  return Object.freeze({ compatibleNode, baseline, inclination, changes, revisions, referenceStart, activeReferences, at, editor, periodChange, writeChanges, metadataEditor, writeRevision });
 })();
 // END GENERATED MONITORING SETTINGS
 
@@ -2465,6 +2511,36 @@ function nextSettingsSecond_() {
   return Math.floor(Date.now() / 1000) * 1000 + 1000;
 }
 
+function historicalBaselineError_(settings, towerId, scope, policy, monitoring, revisions) {
+  var from = settings.baselineEffectiveFrom;
+  var confirmation = settings.historicalBaseline;
+  if (!confirmation) return "Confirm the baseline values and effective time against the Node or installation records.";
+  if (from > Date.now()) return "The historical baseline time must be at or before the current time (UTC+7).";
+  if (!policy.firmware) return "The effective time must be inside a verified firmware period for this Tower.";
+  if (policy.baseline && (policy.aggregation === "three-records" || from === policy.effectiveFrom)) {
+    return "This time belongs to a protected catalog baseline. It cannot be replaced from Settings.";
+  }
+  var scoped = MonitoringSettings.activeReferences(monitoring.settingsRevisions).filter(item => item.scope === scope);
+  if (scoped.some(item => MonitoringSettings.referenceStart(item) === from)) {
+    return "A saved baseline already starts at that time. Choose another time or select the existing baseline to correct.";
+  }
+  if (confirmation.corrects === undefined) return null;
+  var matches = MonitoringSettings.activeReferences(revisions).filter(item => item.measurementPeriod &&
+    item.scope === scope && MonitoringSettings.referenceStart(item) === confirmation.corrects);
+  if (matches.length !== 1 || scope !== MeasurementPeriods.referenceScope(monitoring.measurementPeriods, towerId, confirmation.corrects)) {
+    return "The selected baseline is missing or ambiguous in this firmware period. Reload settings and check its original period.";
+  }
+  var target = matches[0];
+  if (JSON.stringify(target.baseline) !== JSON.stringify(settings.baseline)) return "A time correction must retain the saved baseline values. Add a new baseline to enter different values.";
+  var low = Math.min(from, confirmation.corrects);
+  var high = Math.max(from, confirmation.corrects);
+  if (scoped.some(item => {
+    var start = MonitoringSettings.referenceStart(item);
+    return start !== confirmation.corrects && start >= low && start <= high;
+  })) return "A time correction cannot move the baseline past another saved baseline.";
+  return null;
+}
+
 function writeMonitoringSettings_(request, properties, towerId) {
   var settings = MonitoringSettings.writeChanges(request.changes);
   if (!settings || !Number.isSafeInteger(request.revision) || request.revision < 0) {
@@ -2492,23 +2568,24 @@ function writeMonitoringSettings_(request, properties, towerId) {
     if (settings.baseline) {
       var problem = baselineWriteError_(monitoring, towerId, referenceFrom, settings.baseline);
       if (problem) return monitoringWriteError_(problem.code, problem.message);
-      if (settings.baselineEffectiveFrom !== undefined &&
-          (referenceFrom > Date.now() || policy.aggregation === "three-records" || !policy.firmware ||
-           scope !== MeasurementPeriods.referenceScope(monitoring.measurementPeriods, towerId, effectiveFrom) ||
-           (Number.isFinite(policy.effectiveThrough) && policy.effectiveThrough < effectiveFrom) ||
-           monitoring.settingsRevisions?.some(item => item.baseline && item.scope === scope && MonitoringSettings.referenceStart(item) >= referenceFrom))) {
-        return monitoringWriteError_("BASELINE_EFFECTIVE_TIME",
-          "Choose a confirmed time in the current verified firmware period, after the previous saved baseline.");
-      }
-      if (policy.aggregation === "three-records") {
+      if (settings.baselineEffectiveFrom !== undefined) {
+        var historyProblem = historicalBaselineError_(settings, towerId, scope, policy, monitoring, revisions);
+        if (historyProblem) return monitoringWriteError_("BASELINE_EFFECTIVE_TIME", historyProblem);
+      } else if (policy.aggregation === "three-records") {
         return monitoringWriteError_("BASELINE_EFFECTIVE_TIME", "The archived reference is preserved. Select an active Node period.");
       }
     }
     var measurementPeriod = policy.firmware ? { firmware: policy.firmware,
       effectiveFrom: policy.effectiveFrom, effectiveThrough: policy.effectiveThrough } : null;
-    revisions.push({ effectiveFrom, ...settings, ...(settings.baseline ? {
+    var { historicalBaseline, ...edits } = settings;
+    revisions.push({ effectiveFrom, ...edits, ...(historicalBaseline?.corrects === undefined ? {} : {
+      baselineCorrectionOf: historicalBaseline.corrects
+    }), ...(settings.baseline ? {
       scope: scope, towerId: towerId, coordinateConvention: policy.coordinateConvention, measurementPeriod: measurementPeriod
     } : {}) });
+    if (!MonitoringSettings.revisions(revisions, towerId)) {
+      return monitoringWriteError_("BASELINE_EFFECTIVE_TIME", "The change conflicts with the saved baseline history. Reload settings and check the effective time.");
+    }
     return saveMonitoringProperty_(properties, towerId, monitoringPropertyKey_(towerId), JSON.stringify(revisions));
   } finally {
     lock.releaseLock();
@@ -2531,13 +2608,13 @@ function baselineWriteError_(monitoring, towerId, timestamp, baseline) {
   }
   if (MeasurementPeriods.hasOverlappingPeriods(monitoring.measurementPeriods, towerId, timestamp)) {
     return { code: "BASELINE_COORDINATE_REQUIRED",
-      message: "Two measurement periods cover the current time. Ask an administrator to resolve the overlap in Apps Script before saving the baseline." };
+      message: "Two measurement periods cover the selected time. Resolve the overlap in Apps Script before saving the baseline." };
   }
   var scope = MeasurementPeriods.referenceScope(monitoring.measurementPeriods, towerId, timestamp);
   var policy = MeasurementPeriods.selectedSettings(monitoring, timestamp, towerId).policy;
   if (scope === null || policy.coordinateConvention === "unknown") {
     return { code: "BASELINE_COORDINATE_REQUIRED",
-      message: "No verified X/Y convention is active. Ask an administrator to verify this tower’s Node firmware and measurement period in Apps Script." };
+      message: "No verified X/Y convention covers the selected time. Verify this Tower’s firmware and measurement period in Apps Script." };
   }
   if (policy.coordinateConvention === "roll-principal-pitch" && Math.abs(baseline?.y ?? 0) > 90) {
     return { code: "BASELINE_PITCH_RANGE", message: "This period uses principal Pitch. Enter Y between −90° and 90°." };
@@ -2609,6 +2686,9 @@ function getInclinationConfig_(source, towerId = TELEMETRY_TOWER_ID) {
     var blocker = baselineWriteError_(result, towerId, previewTime);
     result.settings = { writeEnabled: writeEnabled, revision: revisions.length,
       baselineBlocker: blocker?.message,
+      baselineHistory: MonitoringSettings.activeReferences(revisions).filter(item => item.measurementPeriod &&
+        item.scope === MeasurementPeriods.referenceScope(result.measurementPeriods, towerId, MonitoringSettings.referenceStart(item)))
+        .map(item => ({ from: MonitoringSettings.referenceStart(item), firmware: item.measurementPeriod.firmware, baseline: item.baseline })),
       baseline: current.baseline,
       baselineEffectiveFrom: current.reference ? MonitoringSettings.referenceStart(current.reference)
         : current.baseline?.effectiveFrom ?? (current.baseline ? current.policy.effectiveFrom : undefined),

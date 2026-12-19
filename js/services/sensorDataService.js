@@ -1,5 +1,5 @@
-import { MeasurementPeriods } from "../logic/historyPeriods.js?v=20261220.12";
-import { MonitoringSettings } from "../logic/monitoringSettings.js?v=20261220.12";
+import { MeasurementPeriods } from "../logic/historyPeriods.js?v=20261220.24";
+import { MonitoringSettings } from "../logic/monitoringSettings.js?v=20261220.24";
 import { GravityTilt } from "../logic/gravityTilt.js?v=20261220.12";
 import { SENSOR_DATA_CONFIG } from "../core/config.js?v=20261220.12";
 import { SUPABASE_CONFIG } from "../core/supabaseConfig.js";
@@ -256,7 +256,9 @@ export class SensorDataService {
       }
 
       if (!response.ok || payload?.ok === false) {
-        const message = response.status === 401 || response.status === 403
+        const message = payload?.errorCode === "BASELINE_HISTORY_FORBIDDEN"
+          ? "Only an administrator can save a historical baseline."
+          : response.status === 401 || response.status === 403
           ? (options.write ? "You are not authorized to change monitoring settings." : "You are not authorized to view sensor data.")
           : typeof payload?.error === "string" && payload.error.length <= 220
             ? payload.error

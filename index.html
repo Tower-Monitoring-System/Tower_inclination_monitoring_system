@@ -13,7 +13,7 @@
   <link rel="stylesheet" href="./css/list.css?v=20261220.15" />
   <link rel="stylesheet" href="./css/alerts.css?v=20261220.16" />
   <link rel="stylesheet" href="./css/towers.css?v=20261220.21" />
-  <link rel="stylesheet" href="./css/settings.css?v=20261220.10" />
+  <link rel="stylesheet" href="./css/settings.css?v=20261220.24" />
 </head>
 <body class="dashboard-loading" data-page="dashboard">
   <a class="skip-link" href="#dashboardContent">Skip to dashboard content</a>
@@ -640,11 +640,21 @@
                     <input type="number" data-monitoring-value="baseline.z" step="any" disabled placeholder="Unavailable" />
                   </label>
                 </div>
-                <label class="settings-field">
-                  <span>Baseline set at (UTC+7, optional)</span>
-                  <input type="datetime-local" id="baselineEffectiveTime" step="1" disabled aria-describedby="baselineEffectiveHelp" />
-                  <small id="baselineEffectiveHelp">Enter the confirmed time from the Node, or leave blank to use the next second after saving.</small>
-                </label>
+                <div class="settings-baseline-history" id="baselineHistoryFields" hidden>
+                  <label class="settings-field">
+                    <span>Baseline history</span>
+                    <select id="baselineHistory"><option value="">Add a baseline</option></select>
+                  </label>
+                  <label class="settings-field">
+                    <span>Baseline effective time (UTC+7)</span>
+                    <input type="datetime-local" id="baselineEffectiveTime" step="1" disabled aria-describedby="baselineEffectiveHelp" />
+                    <small id="baselineEffectiveHelp">Leave blank to apply a new baseline from the next second after saving. Select a saved baseline to correct its time.</small>
+                  </label>
+                  <label id="baselineConfirmationField" hidden>
+                    <input type="checkbox" id="baselineHistoryConfirmed" />
+                    I verified the baseline and effective time against the Node or installation records.
+                  </label>
+                </div>
                 <p id="baselineSavedTime" class="settings-help" hidden></p>
               </section>
 
@@ -784,6 +794,6 @@
     <span id="dashboardToastMessage"></span>
   </div>
 
-  <script type="module" src="./js/app.js?v=20261220.23"></script>
+  <script type="module" src="./js/app.js?v=20261220.24"></script>
 </body>
 </html>

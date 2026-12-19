@@ -38,6 +38,22 @@ const MonitoringSettings = (() => {
     return change.baselineEffectiveFrom ?? change.effectiveFrom;
   }
 
+  function activeReferences(revisions: any) {
+    const references = [];
+    let superseded;
+    // A correction replaces one earlier occurrence of a start, even when a later correction reuses that date.
+    for (let index = (revisions?.length ?? 0) - 1; index >= 0; index -= 1) {
+      const change = revisions[index];
+      if (!change.baseline) continue;
+      if (!superseded?.delete(JSON.stringify([change.scope, referenceStart(change)]))) references.push(change);
+      if (change.baselineCorrectionOf !== undefined) {
+        if (!superseded) superseded = new Set();
+        superseded.add(JSON.stringify([change.scope, change.baselineCorrectionOf]));
+      }
+    }
+    return references;
+  }
+
   function parseScope(scope: string | null) {
     if (typeof scope !== "string" || scope.length > 512) return null;
     if (/^unprofiled:(?:-1|[0-9]+)$/.test(scope)) return [];
@@ -83,14 +99,24 @@ const MonitoringSettings = (() => {
             (key[1] === "roll-principal-pitch" && Math.abs(edits.baseline.y) > 90)))) return null;
         const savedBinding = binding(change, towerId, key);
         if (!savedBinding) return null;
+        const correction = change.baselineCorrectionOf;
+        if (correction !== undefined) {
+          const existing = activeReferences(result).filter(item => item.scope === change.scope);
+          const targets = existing.filter(item => referenceStart(item) === correction);
+          if (!savedBinding.measurementPeriod || targets.length !== 1 || !targets[0].measurementPeriod || !Number.isSafeInteger(correction) ||
+              edits.baselineEffectiveFrom === undefined ||
+              existing.some(item => referenceStart(item) === edits.baselineEffectiveFrom) ||
+              JSON.stringify(targets[0].baseline) !== JSON.stringify(edits.baseline)) return null;
+        }
         if (Object.hasOwn(change, "automaticPeriod") &&
             (change.automaticPeriod !== true || edits.baseline.z === undefined ||
              savedBinding.measurementPeriod?.firmware !== compatibleNode.firmware ||
              savedBinding.measurementPeriod?.effectiveFrom !== change.effectiveFrom ||
              savedBinding.coordinateConvention !== compatibleNode.coordinateConvention)) return null;
         reference = { scope: change.scope, ...savedBinding,
+          ...(correction === undefined ? {} : { baselineCorrectionOf: correction }),
           ...(change.automaticPeriod ? { automaticPeriod: true } : {}) };
-      } else if (["scope", "towerId", "coordinateConvention", "measurementPeriod", "automaticPeriod"]
+      } else if (["scope", "towerId", "coordinateConvention", "measurementPeriod", "automaticPeriod", "baselineCorrectionOf"]
         .some(field => Object.hasOwn(change, field))) {
         return null;
       }
@@ -103,12 +129,19 @@ const MonitoringSettings = (() => {
   function at(revisions: any, timestamp: number, scope: string | null) {
     let reference;
     let limits;
+    for (const change of activeReferences(revisions)) {
+      const start = referenceStart(change);
+      if (change.scope === scope && start <= timestamp && (!reference || start > referenceStart(reference)) &&
+          !(Number.isFinite(change.measurementPeriod?.effectiveThrough) && change.measurementPeriod.effectiveThrough < timestamp)) {
+        reference = change;
+      }
+    }
     for (let index = (revisions?.length ?? 0) - 1; index >= 0; index -= 1) {
       const change = revisions[index];
-      if (!reference && change.baseline && referenceStart(change) <= timestamp && change.scope === scope &&
-          !(Number.isFinite(change.measurementPeriod?.effectiveThrough) && change.measurementPeriod.effectiveThrough < timestamp)) reference = change;
-      if (!limits && change.inclination && change.effectiveFrom <= timestamp) limits = change.inclination;
-      if (reference && limits) break;
+      if (change.inclination && change.effectiveFrom <= timestamp) {
+        limits = change.inclination;
+        break;
+      }
     }
     return { reference, limits };
   }
@@ -130,8 +163,15 @@ const MonitoringSettings = (() => {
   }
 
   function writeChanges(input: any) {
-    if (!input || !Object.hasOwn(input, "period")) return changes(input);
-    if (["baseline", "baselineEffectiveFrom", "inclination"].some(key => Object.hasOwn(input, key))) return null;
+    if (!input || !Object.hasOwn(input, "period")) {
+      const edits = changes(input);
+      if (!edits || input.historicalBaseline === undefined) return edits;
+      const { confirmed, corrects } = input.historicalBaseline ?? {};
+      if (edits.baselineEffectiveFrom === undefined || confirmed !== true ||
+          (corrects !== undefined && (!Number.isSafeInteger(corrects) || corrects < 0))) return null;
+      return { ...edits, historicalBaseline: { confirmed, ...(corrects === undefined ? {} : { corrects }) } };
+    }
+    if (["baseline", "baselineEffectiveFrom", "inclination", "historicalBaseline"].some(key => Object.hasOwn(input, key))) return null;
     const period = periodChange(input.period);
     return period ? { period } : null;
   }
@@ -152,10 +192,16 @@ const MonitoringSettings = (() => {
       ...(Number.isSafeInteger(value.baselineEffectiveFrom) && value.baselineEffectiveFrom >= 0
         ? { baselineEffectiveFrom: value.baselineEffectiveFrom } : {}),
       ...(typeof value.baselineBlocker === "string" && value.baselineBlocker.length <= 220
-        ? { baselineBlocker: value.baselineBlocker } : {}) };
+        ? { baselineBlocker: value.baselineBlocker } : {}),
+      ...(Array.isArray(value.baselineHistory) ? { baselineHistory: value.baselineHistory.flatMap(item => {
+        const angles = baseline(item?.baseline);
+        return angles && Number.isSafeInteger(item.from) && item.from >= 0 &&
+          typeof item.firmware === "string" && item.firmware.length <= 80
+          ? [{ from: item.from, firmware: item.firmware, baseline: angles }] : [];
+      }) } : {}) };
   }
 
-  return Object.freeze({ compatibleNode, baseline, inclination, changes, revisions, referenceStart, at, editor, periodChange, writeChanges, metadataEditor, writeRevision });
+  return Object.freeze({ compatibleNode, baseline, inclination, changes, revisions, referenceStart, activeReferences, at, editor, periodChange, writeChanges, metadataEditor, writeRevision });
 })();
 // END GENERATED MONITORING SETTINGS
 
@@ -446,6 +492,14 @@ Deno.serve(async (request) => {
     const revision = requestPayload.revision;
     if (!towerId || !changes || typeof revision !== "number" || !Number.isSafeInteger(revision) || revision < 0) {
       return jsonResponse({ ok: false, error: "Select a tower and check the reference, thresholds or metadata fields before saving." }, 400, corsOrigin);
+    }
+    if ("baselineEffectiveFrom" in changes && changes.baselineEffectiveFrom !== undefined) {
+      if (profile.role !== "owner") {
+        return jsonResponse({ ok: false, errorCode: "BASELINE_HISTORY_FORBIDDEN", error: "Only an administrator can save a historical baseline." }, 403, corsOrigin);
+      }
+      if (!("historicalBaseline" in changes && changes.historicalBaseline)) {
+        return jsonResponse({ ok: false, errorCode: "BASELINE_EFFECTIVE_TIME", error: "Confirm the baseline values and effective time before saving." }, 400, corsOrigin);
+      }
     }
     result = await fetchSensorData(appsScriptUrl, sharedSecret, towerId, { changes, revision, writeToken });
     if (result.status === 200) {

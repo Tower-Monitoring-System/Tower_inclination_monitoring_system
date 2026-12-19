@@ -7,7 +7,7 @@ import { createAlertConfiguration } from "../core/settingsDefaults.js?v=20261220
 import { GravityTilt } from "./gravityTilt.js?v=20261220.12";
 
 import { monitoringRange } from "./monitoringTime.js";
-import { MeasurementPeriods } from "./historyPeriods.js?v=20261220.12";
+import { MeasurementPeriods } from "./historyPeriods.js?v=20261220.24";
 
 const VALID_TYPES = new Set(["all", ...Object.values(ALERT_TYPE)]);
 const VALID_SEVERITIES = new Set(["all", ...Object.values(ALERT_SEVERITY)]);

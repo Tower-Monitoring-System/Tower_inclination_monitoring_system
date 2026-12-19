@@ -1,4 +1,4 @@
-import { MonitoringSettings } from "./monitoringSettings.js?v=20261220.12";
+import { MonitoringSettings } from "./monitoringSettings.js?v=20261220.24";
 import { GravityTilt } from "./gravityTilt.js?v=20261220.12";
 
 export const MeasurementPeriods = (() => {
@@ -116,9 +116,9 @@ export const MeasurementPeriods = (() => {
     const revisions = configuration.settingsRevisions ?? [];
     const knownReference = revisions.some(item => item.baseline) || Boolean(configuration.baseline);
     const scope = referenceScope(configuration.measurementPeriods, towerId, reading.timestamp);
-    const scheduled = revisions.some(item => item.baseline && item.scope === scope &&
+    const scheduled = !frame && (MonitoringSettings.activeReferences(revisions).some(item => item.scope === scope &&
       MonitoringSettings.referenceStart(item) > reading.timestamp) ||
-      (Number.isFinite(configuration.baseline?.effectiveFrom) && configuration.baseline.effectiveFrom > reading.timestamp);
+      (Number.isFinite(configuration.baseline?.effectiveFrom) && configuration.baseline.effectiveFrom > reading.timestamp));
     const baselineStatus = configuration.baselineConfigError ? "configuration-error"
       : configuration.metadataUnavailable ? "sync-error"
       : !angles ? "metadata-incompatible"
