@@ -112,6 +112,10 @@
   gap: 19px;
 }
 
+.settings-reference-section {
+  margin-top: 16px;
+}
+
 .settings-threshold-section {
   margin-top: 23px;
   padding-top: 21px;
