@@ -295,12 +295,15 @@ async function assertStableTowerCharts(page) {
     await page.waitForFunction(() => window.orientationLabels.includes('Initial reference'));
     assert.equal(await page.locator('#towerBaselineLegend').isVisible(), true);
     const vectorCanvas = page.locator('#towerVectorCanvas');
-    const controls = page.getByRole('group', { name: 'Orientation view controls' });
+    const controls = page.getByRole('group', { name: 'Orientation view controls', includeHidden: true });
     const zoomIn = controls.getByRole('button', { name: 'Zoom in' });
     const canvasFrame = () => page.evaluate(async () => {
       await new Promise(resolve => requestAnimationFrame(resolve));
       return { pivot: window.orientationPivot, height: window.orientationPivot.y - window.orientationZLabel - 7 };
     });
+    assert.equal(await controls.isVisible(), false);
+    await vectorCanvas.focus();
+    assert.equal(await controls.isVisible(), true);
     assert.equal(await controls.locator('output').textContent(), '120%');
     const normal = await canvasFrame();
     for (let step = 0; step < 3; step++) await zoomIn.click();
@@ -341,6 +344,15 @@ async function assertStableTowerCharts(page) {
     assert.equal(await controls.locator('output').textContent(), '120%');
     await page.setViewportSize({ width: 1920, height: 900 });
     await assertStableTowerCharts(page);
+    assert.ok(await page.locator('.tower-charts-grid').evaluate(grid => {
+      const trend = grid.querySelector('.trend-card').getBoundingClientRect();
+      const vector = grid.querySelector('.vector-card').getBoundingClientRect();
+      const axes = grid.querySelector('.tower-axis-values').getBoundingClientRect();
+      const plot = grid.querySelector('.tower-vector-wrap').getBoundingClientRect();
+      const status = grid.querySelector('.tower-orientation-side').getBoundingClientRect();
+      return trend.top === vector.top && trend.right < vector.left
+        && axes.right < plot.left && plot.right < status.left;
+    }), 'desktop layout keeps the orientation plot between its metric columns');
     const trendCanvas = page.locator('#towerTrendCanvas');
     await trendCanvas.focus();
     await trendCanvas.press('ArrowLeft');
@@ -481,11 +493,20 @@ async function assertStableTowerCharts(page) {
     });
     assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth));
     await assertStableTowerCharts(page);
+    await vectorCanvas.click();
     await zoomIn.click();
     assert.equal(await controls.locator('output').textContent(), '130%');
-    assert.ok(await vectorCanvas.evaluate(canvas =>
-      canvas.clientWidth >= canvas.closest('.vector-card').clientWidth - 26));
-    await controls.getByRole('button', { name: 'Reset orientation view' }).click();
+    assert.ok(await vectorCanvas.evaluate(canvas => {
+      const plot = canvas.getBoundingClientRect();
+      const layout = canvas.closest('.tower-vector-layout');
+      const axes = layout.querySelector('.tower-axis-values').getBoundingClientRect();
+      const status = layout.querySelector('.tower-orientation-side').getBoundingClientRect();
+      return axes.bottom < plot.top && plot.bottom < status.top && plot.width === axes.width;
+    }), 'mobile layout keeps readings above the plot and orientation status below');
+    const resetOrientation = controls.getByRole('button', { name: 'Reset orientation view' });
+    await resetOrientation.click();
+    await resetOrientation.blur();
+    assert.equal(await controls.isVisible(), false);
     if (screenshots) {
       await page.waitForFunction(() => !document.querySelector('#dashboardToast').classList.contains('is-visible'));
       await page.mouse.move(0, 0);

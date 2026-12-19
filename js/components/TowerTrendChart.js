@@ -197,7 +197,7 @@ export class TowerTrendChart {
     const yAt = (value) => padding.top + ((lastTick * step - value) / ySpan) * chartHeight;
     this.metrics = { padding, chartWidth, chartHeight, xAt, firstTimestamp, duration };
 
-    context.font = '11px Inter, "Segoe UI", sans-serif';
+    context.font = '10px Inter, "Segoe UI", sans-serif';
     context.textBaseline = "middle";
     for (let tick = firstTick; tick <= lastTick; tick += 1) {
       const value = tick * step;
@@ -205,9 +205,11 @@ export class TowerTrendChart {
       context.beginPath();
       context.strokeStyle = tick === 0 ? "#9eafc1" : "#e3ebf4";
       context.lineWidth = 1;
+      context.setLineDash(tick === 0 || tick === firstTick ? [] : [4, 4]);
       context.moveTo(padding.left, y);
       context.lineTo(width - padding.right, y);
       context.stroke();
+      context.setLineDash([]);
       context.fillStyle = "#536781";
       context.textAlign = "right";
       context.fillText(`${value.toFixed(decimals)}°`, padding.left - 9, y);
@@ -337,8 +339,10 @@ export class TowerTrendChart {
     this.tooltip.classList.add("is-visible");
     const container = this.canvas.parentElement;
     const { offsetWidth: width, offsetHeight: height } = this.tooltip;
-    const left = pointerX + width + 20 > container.clientWidth ? pointerX - width - 12 : pointerX + 12;
-    const top = clamp(pointerY - height / 2, 8, Math.max(8, container.clientHeight - height - 8));
+    const x = pointerX + this.canvas.offsetLeft;
+    const y = pointerY + this.canvas.offsetTop;
+    const left = x + width + 20 > container.clientWidth ? x - width - 12 : x + 12;
+    const top = clamp(y - height / 2, 8, Math.max(8, container.clientHeight - height - 8));
     this.tooltip.style.left = `${clamp(left, 8, Math.max(8, container.clientWidth - width - 8))}px`;
     this.tooltip.style.top = `${top}px`;
   }

@@ -183,8 +183,13 @@ export class TowerVectorChart {
       : "Orientation unavailable.";
     const zoom = Math.round(this.zoomLevel * 100);
     const available = Boolean(this.viewModel?.currentVector);
+    const focusedControl = this.document.activeElement;
     if (this.zoomOutButton) this.zoomOutButton.disabled = !available || this.zoomLevel <= VIEW.minimumZoom + 0.001;
     if (this.zoomInButton) this.zoomInButton.disabled = !available || this.zoomLevel >= VIEW.maximumZoom - 0.001;
+    if (available && focusedControl?.disabled
+        && (focusedControl === this.zoomOutButton || focusedControl === this.zoomInButton)) {
+      this.canvas.focus({ preventScroll: true });
+    }
     if (this.resetButton) this.resetButton.disabled = !available;
     if (this.zoomLabel) this.zoomLabel.textContent = `${zoom}%`;
     this.canvas.setAttribute(

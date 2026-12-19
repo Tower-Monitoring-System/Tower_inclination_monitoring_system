@@ -1,8 +1,8 @@
 import { MONITORING_DATE_TIME, monitoringRange } from "../logic/monitoringTime.js";
 import { HistoryRangeLoader } from "../services/historyRangeLoader.js";
 import { createAlertConfiguration } from "../core/settingsDefaults.js?v=20261220.12";
-import { TowerTrendChart } from "../components/TowerTrendChart.js?v=20261220.19";
-import { TowerVectorChart } from "../components/TowerVectorChart.js?v=20261220.19";
+import { TowerTrendChart } from "../components/TowerTrendChart.js?v=20261220.20";
+import { TowerVectorChart } from "../components/TowerVectorChart.js?v=20261220.20";
 import { GravityTilt } from "../logic/gravityTilt.js?v=20261220.12";
 import { MeasurementPeriods } from "../logic/historyPeriods.js?v=20261220.12";
 import { TOWERS_CONFIG } from "../core/config.js?v=20261220.12";
