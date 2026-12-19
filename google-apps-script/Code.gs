@@ -628,6 +628,7 @@ var DEDUP_HEADERS = Object.freeze(["Key", "Status", "TargetRow", "Fingerprint", 
 // Fire-and-Forget co the tao nhieu Web App execution cung luc. Cho lock du lau
 // de request khong bi mat chi vi Master khong doc response BUSY.
 var TELEMETRY_LOCK_TIMEOUT_MS = 120000;
+var MONITORING_SETTINGS_LOCK_TIMEOUT_MS = 8000;
 var TELEMETRY_SERVICE_VERSION = "tower-telemetry-v10-source-profile";
 
 var EMAILJS_API_URL = "https://api.emailjs.com/api/v1.0/email/send";
@@ -2563,7 +2564,9 @@ function writeMonitoringSettings_(request, properties, towerId) {
     return monitoringWriteError_("INVALID_SETTINGS", "Check the baseline, thresholds or measurement period fields before saving.");
   }
   var lock = LockService.getScriptLock();
-  if (!lock.tryLock(3000)) return monitoringWriteError_("BUSY", "Settings are busy. Try again.");
+  if (!lock.tryLock(MONITORING_SETTINGS_LOCK_TIMEOUT_MS)) {
+    return monitoringWriteError_("BUSY", "Another operation is using the write lock. Your settings were not saved.");
+  }
   try {
     var source = snapshotScriptProperties_(properties);
     if (!safeEqual_(request.writeToken, monitoringWriteSecret_(source))) {

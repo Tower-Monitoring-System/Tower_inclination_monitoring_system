@@ -6,6 +6,8 @@ import { SUPABASE_CONFIG } from "../core/supabaseConfig.js";
 import { normalizeSensorListPayload } from "../logic/sensorDataProcessor.js?v=20261220.12";
 import { getSupabaseClient } from "./supabaseClient.js?v=20260901.1";
 
+const SETTINGS_BUSY_RETRY_DELAY_MS = 750;
+
 export class SensorDataRequestError extends Error {
   constructor(message, options = {}) {
     super(message, options);
@@ -128,7 +130,17 @@ export class SensorDataService {
   }
 
   async saveMonitoringSettings(towerId, changes, revision) {
-    const monitoring = await this.performRequest(new AbortController(), { towerId, write: { changes, revision } });
+    const options = { towerId, write: { changes, revision } };
+    let monitoring;
+    try {
+      monitoring = await this.performRequest(new AbortController(), options);
+    } catch (error) {
+      // BUSY confirms the upstream write lock was never acquired. A timeout does not.
+      if (error.status !== 503 || error.code !== "BUSY" || this.destroyed) throw error;
+      await new Promise(resolve => this.window.setTimeout(resolve, SETTINGS_BUSY_RETRY_DELAY_MS));
+      if (this.destroyed) throw error;
+      monitoring = await this.performRequest(new AbortController(), options);
+    }
     if (this.destroyed) return monitoring;
     const entry = this.entryFor(towerId);
     if (hasNewerRevision(entry.monitoring, monitoring)) return entry.monitoring;

@@ -291,6 +291,40 @@ test('stale readings stay in history and active alerts expire without a syntheti
   assert.equal(p.alertsPage.alerts[0].resolvedAt, null);
 });
 
+test('settings retry one confirmed lock collision with the original revision', async t => {
+  const changes = { baseline: { x: .08, y: .14, z: .16 } };
+  const config = { ...monitoring, settings: { writeEnabled: true, revision: 1, baseline: changes.baseline } };
+  const errors = (status, code) => ({ ok: false, status, async json() { return { ok: false, errorCode: code }; } });
+  const busy = () => errors(503, 'BUSY');
+
+  for (const finalResponse of [busy(), errors(409, 'SETTINGS_CONFLICT'), {
+    ok: true, status: 200, async json() { return { ok: true, meta: {
+      action: 'write-monitoring', towerId: 'TWR-01', monitoring: config
+    } }; }
+  }]) {
+    const replies = [busy(), finalResponse];
+    const h = await harness(() => replies.shift());
+    t.after(() => h.service.destroy());
+    const result = h.service.saveMonitoringSettings('TWR-01', changes, 0);
+    const verified = finalResponse.ok ? result : assert.rejects(result, { code: finalResponse.status === 409 ? 'SETTINGS_CONFLICT' : 'BUSY' });
+    await flush();
+    assert.equal(h.calls.length, 1);
+    await h.runTimer(750);
+    await verified;
+    assert.equal(h.calls.length, 2);
+    assert.equal(h.calls[1].options.body, h.calls[0].options.body);
+    assert.equal(h.timers.size, 0);
+  }
+
+  for (const [status, code] of [[409, 'SETTINGS_CONFLICT'], [504, 'UPSTREAM_TIMEOUT']]) {
+    const h = await harness(() => errors(status, code));
+    t.after(() => h.service.destroy());
+    await assert.rejects(h.service.saveMonitoringSettings('TWR-01', changes, 0), { code });
+    assert.equal(h.calls.length, 1);
+    assert.equal(h.timers.size, 0);
+  }
+});
+
 test('publishing saved settings preserves telemetry and does not roll back during a late poll', async t => {
   const config = { ...monitoring, settings: { writeEnabled: true, revision: 1, baseline: { x: .08, y: .14, z: .16 } } };
   let reads = 0;

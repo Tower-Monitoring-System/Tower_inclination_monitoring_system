@@ -139,6 +139,29 @@ test('authorized reads expose the confirmed baseline and export distinct start t
   assert.equal(h.read().meta.monitoring.spatialTiltFrom, undefined);
 });
 
+test('a busy monitoring write leaves the revision untouched and can be retried', () => {
+  const h = harness([sample(1)], headers, true);
+  const writeToken = 'mock-settings-lock-write-secret-00001';
+  h.properties.SENSOR_MONITORING_WRITE_SECRET = writeToken;
+  let lockAvailable = false;
+  let releases = 0;
+  h.context.LockService = { getScriptLock: () => ({
+    tryLock(timeout) { assert.equal(timeout, 8000); return lockAvailable; },
+    releaseLock() { releases++; }
+  }) };
+  const patch = { token: 'secret', writeToken, towerId: 'TWR-01', action: 'write-monitoring', revision: 0,
+    changes: { inclination: { x: .3, y: .3, relativeWarning: .45, relativeCritical: .75 } } };
+  assert.equal(h.read(patch).errorCode, 'BUSY');
+  assert.equal(h.read().meta.monitoring.settings.revision, 0);
+  assert.deepEqual(h.propertyWrites, []);
+  assert.equal(releases, 0);
+
+  lockAvailable = true;
+  assert.equal(h.read(patch).meta.monitoring.settings.revision, 1);
+  assert.equal(releases, 1);
+  assert.deepEqual(h.propertyWrites, ['SENSOR_MONITORING_SETTINGS:TWR-01']);
+});
+
 test("authorized reference and threshold edits use a revision and take effect on new samples only", () => {
   const h = harness([sample(1)], headers, true);
   const writeToken = "mock-private-write-secret-for-tests-0001";
