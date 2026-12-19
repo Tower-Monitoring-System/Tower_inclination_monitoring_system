@@ -251,6 +251,29 @@ const initialRows = [
     await page.waitForFunction(() => document.querySelector('#towerCurrentX')?.textContent === '3.12°');
     await page.waitForFunction(() => window.orientationLabels.includes('Initial reference'));
     assert.equal(await page.locator('#towerBaselineLegend').isVisible(), true);
+    const vectorCanvas = page.locator('#towerVectorCanvas');
+    await vectorCanvas.press('PageUp');
+    for (let step = 0; step < 7; step++) {
+      await vectorCanvas.dispatchEvent('wheel', { deltaY: -80, cancelable: true });
+    }
+    assert.match(await vectorCanvas.getAttribute('aria-label'), /View 340 degrees.*Zoom 150 percent/);
+    assert.ok(await vectorCanvas.evaluate(async canvas => {
+      await new Promise(resolve => requestAnimationFrame(resolve));
+      const context = canvas.getContext('2d');
+      const { width, height } = canvas;
+      const alphaClear = (x, y, w, h) =>
+        context.getImageData(x, y, w, h).data.every((value, index) => index % 4 !== 3 || value === 0);
+      return !alphaClear(3, 3, width - 6, height - 6) &&
+        alphaClear(0, 0, width, 3) && alphaClear(0, height - 3, width, 3) &&
+        alphaClear(0, 0, 3, height) && alphaClear(width - 3, 0, 3, height);
+    }));
+    if (screenshots) {
+      await page.locator('.vector-card').screenshot({ path: path.join(screenshots, 'tower-orientation-fitted.png') });
+    }
+    for (let step = 0; step < 6; step++) {
+      await vectorCanvas.dispatchEvent('wheel', { deltaY: 80, cancelable: true });
+    }
+    await vectorCanvas.press('Home');
     if (screenshots) {
       await page.waitForFunction(() => !document.querySelector('#dashboardToast').classList.contains('is-visible'));
       await page.screenshot({ path: path.join(screenshots, 'tower-dashboard-desktop.png'), fullPage: true, animations: 'disabled' });

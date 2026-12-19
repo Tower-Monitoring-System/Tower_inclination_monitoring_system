@@ -172,3 +172,30 @@ test("stale timeline preserves the last measurement and explains the same expiry
   const [filtered] = filterAndSortAlerts([active], { now, time: { period: "day", day: "2026-12-18" } });
   assert.deepEqual(filtered, stale);
 });
+
+test("orientation projection fits grid, axes and both vectors through rotation and zoom", async () => {
+  const { TowerVectorChart } = await import("../js/components/TowerVectorChart.js");
+  const chart = Object.create(TowerVectorChart.prototype);
+  const gridAndAxes = [
+    { x: 1, y: 1 }, { x: -1, y: 1 }, { x: 1, y: -1 }, { x: -1, y: -1 },
+    { x: 1.12 }, { x: -1.12 }, { y: 1.12 }, { y: -1.12 }, { z: -0.18 }, { z: 1 }
+  ];
+  for (const [width, height] of [[220, 360], [344, 420], [600, 300]]) {
+    for (const azimuth of [0, 45, 90, 180, 270, 325]) {
+      chart.viewAzimuthDegrees = azimuth;
+      for (const actual of [{ x: 0.08, y: 0, z: 0.9968 }, { x: 0, y: 0, z: -1 }]) {
+        const baseline = { x: 0, y: 0.12, z: 0.9928 };
+        chart.zoomLevel = 1;
+        const normal = chart.fitScene(width, height, actual, baseline);
+        chart.zoomLevel = 1.5;
+        const zoomed = chart.fitScene(width, height, actual, baseline);
+        for (const point of [...gridAndAxes, actual, baseline]) {
+          const { x, y } = zoomed.project(point);
+          assert.ok(x >= 27.99 && x <= width - 27.99);
+          assert.ok(y >= 23.99 && y <= height - 23.99);
+        }
+        assert.ok(zoomed.origin.y - zoomed.project({ z: 1 }).y > normal.origin.y - normal.project({ z: 1 }).y);
+      }
+    }
+  }
+});

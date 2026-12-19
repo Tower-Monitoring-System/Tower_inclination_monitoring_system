@@ -20,6 +20,18 @@ const VIEW = Object.freeze({
   wheelZoomStep: 0.08
 });
 
+const GROUND_CORNERS = [
+  { x: -1, y: -1 }, { x: 1, y: -1 }, { x: 1, y: 1 }, { x: -1, y: 1 }
+];
+const AXES = [
+  [{ x: 1.12 }, COLORS.x, "+X"],
+  [{ x: -1.12 }, COLORS.x, "−X"],
+  [{ y: 1.12 }, COLORS.y, "+Y"],
+  [{ y: -1.12 }, COLORS.y, "−Y"],
+  [{ z: -0.18 }, COLORS.ideal, "−Z"],
+  [{ z: 1 }, COLORS.ideal, "+Z"]
+];
+
 function viewModelSignature(viewModel) {
   return JSON.stringify([viewModel?.station?.id, viewModel?.latest?.timestamp, viewModel?.currentVector,
     viewModel?.baselineVector, viewModel?.relativeTiltDegrees, viewModel?.directionRadians,
@@ -286,32 +298,23 @@ export class TowerVectorChart {
 
   drawScene(context, width, height) {
     const { currentVector, baselineVector, absoluteTiltDegrees, relativeTiltDegrees, directionRadians, readingStatus } = this.viewModel;
-    const inverted = currentVector.z < 0 || baselineVector?.z < 0;
-    const origin = { x: width * 0.5, y: height * (inverted ? 0.5 : 0.76) };
-    const baseGroundScale = Math.max(74, Math.min(width * 0.33, height * 0.34, 176));
-    const baseVerticalScale = Math.min(height * (inverted ? 0.43 : 0.58), 248);
-    const groundScale = baseGroundScale * this.zoomLevel;
-    const verticalScale = baseVerticalScale * this.zoomLevel;
-    const project = this.createProjector(origin, groundScale, verticalScale);
+    const actual = visualVector(currentVector);
+    const baseline = baselineVector && visualVector(baselineVector);
+    const { origin, project } = this.fitScene(width, height, actual, baseline);
 
     this.drawGroundGrid(context, project);
     this.drawCompass(context, project);
-    this.drawAxis(context, origin, project({ x: 1.12 }), COLORS.x, "+X");
-    this.drawAxis(context, origin, project({ x: -1.12 }), COLORS.x, "−X");
-    this.drawAxis(context, origin, project({ y: 1.12 }), COLORS.y, "+Y");
-    this.drawAxis(context, origin, project({ y: -1.12 }), COLORS.y, "−Y");
-    this.drawAxis(context, origin, project({ z: -0.18 }), COLORS.ideal, "−Z");
-
-    this.drawAxis(context, origin, project({ z: 1 }), COLORS.ideal, "+Z");
-    if (baselineVector) this.drawBaseline(context, origin, project(visualVector(baselineVector)), width);
-
-    const actual = visualVector(currentVector);
+    for (const [endpoint, color, label] of AXES) {
+      this.drawAxis(context, origin, project(endpoint), color, label);
+    }
     const actualEnd = project(actual);
+    if (baseline) this.drawBaseline(context, origin, project(baseline), actualEnd, width);
+
     const groundEnd = project({ x: actual.x, y: actual.y });
     const vectorColor = statusColor(readingStatus);
     const displayedTilt = relativeTiltDegrees ?? absoluteTiltDegrees;
     if (Number.isFinite(directionRadians) && displayedTilt >= 0.05 && displayedTilt <= 179.95) {
-      this.drawDirectionGuide(context, origin, project, directionRadians, vectorColor);
+      this.drawDirectionGuide(context, origin, project, directionRadians, vectorColor, width);
       this.drawProjection(context, origin, groundEnd, actualEnd, vectorColor);
     }
     this.drawTowerVector(context, origin, actualEnd, vectorColor);
@@ -328,6 +331,28 @@ export class TowerVectorChart {
     context.restore();
   }
 
+  fitScene(width, height, actual, baseline) {
+    const ground = Math.min(width * 0.33, height * 0.34, 176);
+    const vertical = Math.min(height * 0.58, 248);
+    const unplaced = this.createProjector({ x: 0, y: 0 }, ground, vertical);
+    const points = [...GROUND_CORNERS, ...AXES.map(([endpoint]) => endpoint), actual];
+    if (baseline) points.push(baseline);
+    const projected = points.map(unplaced);
+    const xs = projected.map(point => point.x);
+    const ys = projected.map(point => point.y);
+    const left = Math.min(...xs);
+    const right = Math.max(...xs);
+    const top = Math.min(...ys);
+    const bottom = Math.max(...ys);
+    // Leave room for arrowheads, labels, and the vector's glow at any zoom.
+    const insetX = Math.min(28, width / 4);
+    const insetY = Math.min(24, height / 4);
+    const fit = Math.min((width - insetX * 2) / (right - left), (height - insetY * 2) / (bottom - top));
+    const scale = this.zoomLevel * Math.min(1, fit / VIEW.maximumZoom);
+    const origin = { x: (width - (left + right) * scale) / 2, y: (height - (top + bottom) * scale) / 2 };
+    return { origin, project: this.createProjector(origin, ground * scale, vertical * scale) };
+  }
+
   createProjector(origin, groundScale, verticalScale) {
     const camera = toRadians(this.viewAzimuthDegrees);
     const sine = Math.sin(camera);
@@ -339,12 +364,7 @@ export class TowerVectorChart {
   }
 
   drawGroundGrid(context, project) {
-    const corners = [
-      project({ x: -1, y: -1 }),
-      project({ x: 1, y: -1 }),
-      project({ x: 1, y: 1 }),
-      project({ x: -1, y: 1 })
-    ];
+    const corners = GROUND_CORNERS.map(project);
     context.save();
     context.fillStyle = "rgba(242, 247, 253, 0.62)";
     context.beginPath();
@@ -397,7 +417,7 @@ export class TowerVectorChart {
     context.restore();
   }
 
-  drawBaseline(context, origin, idealEnd, width) {
+  drawBaseline(context, origin, idealEnd, actualEnd, width) {
     context.save();
     context.strokeStyle = COLORS.ideal;
     context.fillStyle = COLORS.ideal;
@@ -414,7 +434,8 @@ export class TowerVectorChart {
     context.font = '700 10px Inter, "Segoe UI", sans-serif';
     context.textAlign = "left";
     const label = "Initial reference";
-    const labelX = clamp(idealEnd.x + 8, 4, Math.max(4, width - context.measureText(label).width - 4));
+    const preferredX = Math.abs(idealEnd.y - actualEnd.y) < 22 ? Math.max(idealEnd.x + 8, actualEnd.x + 12) : idealEnd.x + 8;
+    const labelX = clamp(preferredX, 4, Math.max(4, width - context.measureText(label).width - 4));
     context.fillText(label, labelX, idealEnd.y + 15);
     context.restore();
   }
@@ -447,7 +468,7 @@ export class TowerVectorChart {
     context.restore();
   }
 
-  drawDirectionGuide(context, origin, project, directionAzimuth, color) {
+  drawDirectionGuide(context, origin, project, directionAzimuth, color, width) {
     const directionEnd = project({
       x: Math.cos(directionAzimuth) * 0.74,
       y: Math.sin(directionAzimuth) * 0.74
@@ -470,12 +491,11 @@ export class TowerVectorChart {
     context.closePath();
     context.fill();
     context.font = '700 9px Inter, "Segoe UI", sans-serif';
-    context.textAlign = directionEnd.x >= origin.x ? "left" : "right";
-    context.fillText(
-      "Tilt direction",
-      directionEnd.x + (directionEnd.x >= origin.x ? 7 : -7),
-      directionEnd.y - 5
-    );
+    context.textAlign = "left";
+    const label = "Tilt direction";
+    const labelWidth = context.measureText(label).width;
+    const preferredX = directionEnd.x >= origin.x ? directionEnd.x + 7 : directionEnd.x - labelWidth - 7;
+    context.fillText(label, clamp(preferredX, 4, Math.max(4, width - labelWidth - 4)), directionEnd.y - 5);
     context.restore();
   }
 
@@ -542,7 +562,7 @@ export class TowerVectorChart {
       ? actualEnd.x - tagWidth - 10
       : actualEnd.x + 10;
     const x = clamp(preferredX, 5, width - tagWidth - 5);
-    const y = clamp(actualEnd.y - 12, 56, height - tagHeight - 26);
+    const y = clamp(actualEnd.y - 12, 5, Math.max(5, height - tagHeight - 5));
     context.fillStyle = "rgba(255, 255, 255, 0.94)";
     context.strokeStyle = `${color}65`;
     context.lineWidth = 1;

@@ -778,6 +778,7 @@
 
 .tower-vector-wrap {
   isolation: isolate;
+  min-width: 0;
   height: 420px;
   min-height: 0;
   overflow: hidden;
@@ -965,7 +966,7 @@
   }
 
   .tower-vector-layout {
-    grid-template-columns: 78px minmax(240px, 1fr);
+    grid-template-columns: 78px minmax(0, 1fr);
   }
 
   .tower-orientation-summary {
