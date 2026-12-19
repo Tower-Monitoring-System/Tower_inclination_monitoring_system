@@ -148,3 +148,27 @@ test("unrelated dates and towers use explicit scopes; future, invalid and duplic
   assert.ok(historical.absoluteTiltDegrees > 179.99);
   assert.equal(historical.relativeTiltDegrees, null);
 });
+
+test("stale timeline preserves the last measurement and explains the same expiry with or without a later reading", async () => {
+  const { createAlertsFromReadings, expireAlert, filterAndSortAlerts } = await import("../js/logic/alertProcessor.js");
+  const triggered = Date.parse("2026-12-18T21:45:05+07:00");
+  const lastReading = Date.parse("2026-12-18T22:16:05+07:00");
+  const expired = Date.parse("2026-12-18T23:46:05+07:00") + 1;
+  const now = expired + 2 * 60 * 60 * 1000;
+  const at = (timestamp, battery) => ({ towerId: "TWR-01", timestamp, battery, x: 0, y: 0 });
+  const readings = [at(triggered, 6.3), at(lastReading, 6.3)];
+  const [active] = createAlertsFromReadings(readings, { now });
+  assert.equal(expireAlert(active, expired - 1).status, "active");
+  const stale = expireAlert(active, expired);
+  const [fromHistory] = createAlertsFromReadings([...readings, at(expired + 1000, 13)], { now });
+  assert.deepEqual(stale, fromHistory);
+  assert.equal(stale.status, "stale");
+  assert.equal(stale.updatedAt, lastReading);
+  assert.equal(stale.resolvedAt, null);
+  assert.equal(stale.peakSeverity, "critical");
+  assert.deepEqual(stale.transitions.map(({ timestamp, status, reason }) => [timestamp, status, reason]), [
+    [triggered, "active", undefined], [expired, "stale", "reading-expired"]
+  ]);
+  const [filtered] = filterAndSortAlerts([active], { now, time: { period: "day", day: "2026-12-18" } });
+  assert.deepEqual(filtered, stale);
+});

@@ -1,10 +1,10 @@
 import { Dashboard } from "./components/Dashboard.js?v=20261007.1";
 import { DASHBOARD_ACTION } from "./core/constants.js?v=20261220.7";
-import { AlertsPage } from "./pages/alertsPage.js?v=20261220.14";
+import { AlertsPage } from "./pages/alertsPage.js?v=20261220.16";
 import { ListPage } from "./pages/listPage.js?v=20261220.12";
 import { SettingsPage } from "./pages/settingsPage.js?v=20261220.12";
 import { TowersPage } from "./pages/towersPage.js?v=20261220.12";
-import { AlertService } from "./services/alertService.js?v=20261220.12";
+import { AlertService } from "./services/alertService.js?v=20261220.16";
 import { AuthService } from "./services/authService.js?v=20260901.1";
 import { Esp32SettingsAdapter } from "./services/esp32SettingsAdapter.js?v=20261220.12";
 import { MqttService } from "./services/mqttService.js?v=20261007.1";

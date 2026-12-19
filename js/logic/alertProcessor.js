@@ -102,15 +102,25 @@ function resolveOpenAlert(alert, reading, measurement) {
   recordTransition(alert, reading.timestamp);
 }
 
-function recordTransition(alert, timestamp) {
+function recordTransition(alert, timestamp, reason) {
   const { severity, status, measurement, threshold, axis, message } = alert;
-  alert.transitions.push({ timestamp, severity, status, measurement, threshold, axis, message });
+  alert.transitions.push({ timestamp, severity, status, measurement, threshold, axis, message, reason });
 }
 
-function markStale(alert, endedAt) {
-  alert.endedAt = endedAt;
+function markStale(alert, nextReferenceAt = Infinity) {
+  const expiresAt = GravityTilt.freshThrough(alert.updatedAt) + 1;
+  alert.endedAt = Math.min(nextReferenceAt, expiresAt);
   alert.status = ALERT_STATUS.STALE;
-  recordTransition(alert, endedAt);
+  recordTransition(alert, alert.endedAt, expiresAt <= nextReferenceAt ? "reading-expired" : "reference-changed");
+}
+
+export function expireAlert(alert, now) {
+  if (alert.status !== ALERT_STATUS.ACTIVE || GravityTilt.isFresh(alert.updatedAt, now)) return alert;
+  const expired = { ...alert, transitions: [...alert.transitions] };
+  markStale(expired);
+  Object.freeze(expired.transitions.at(-1));
+  Object.freeze(expired.transitions);
+  return Object.freeze(expired);
 }
 
 function uniqueChronologicalReadings(readings, now) {
@@ -149,7 +159,7 @@ export function createAlertsFromReadings(readings, options = {}) {
       // A change of reference is not a recovery or continuation of the previous alert.
       const key = `${towerId}|${ALERT_TYPE.INCLINATION}`;
       const open = openAlerts.get(key);
-      if (open) markStale(open, Math.min(reading.timestamp, GravityTilt.freshThrough(open.updatedAt) + 1));
+      if (open) markStale(open, reading.timestamp);
       openAlerts.delete(key);
       inclinationScopes.set(towerId, { scope, archived });
     }
@@ -179,7 +189,7 @@ export function createAlertsFromReadings(readings, options = {}) {
       const eventKey = `${towerId}|${type}`;
       let openAlert = openAlerts.get(eventKey);
       if (openAlert && !GravityTilt.isFresh(openAlert.updatedAt, reading.timestamp)) {
-        markStale(openAlert, GravityTilt.freshThrough(openAlert.updatedAt) + 1);
+        markStale(openAlert);
         openAlerts.delete(eventKey);
         openAlert = null;
       }
@@ -220,6 +230,7 @@ export function summarizeAlerts(alerts) {
 }
 
 function alertInRange(alert, range, now) {
+  alert = expireAlert(alert, now);
   if (!GravityTilt.isPlausibleTimestamp(range.from, now) || alert.timestamp >= range.before || (alert.endedAt !== null && alert.endedAt < range.from)) return null;
   if (range.before === Infinity) return alert;
   const transitions = alert.transitions.filter(change => change.timestamp < range.before);
@@ -227,12 +238,11 @@ function alertInRange(alert, range, now) {
   const peakSeverity = transitions.some(change => change.severity === ALERT_SEVERITY.CRITICAL)
     ? ALERT_SEVERITY.CRITICAL : ALERT_SEVERITY.WARNING;
   const latestInRange = alert.updatedAt < range.before;
-  const expiredByEnd = GravityTilt.freshThrough(alert.updatedAt) < Math.min(range.before, now);
   return {
     ...alert,
     ...(latestInRange ? {} : { measurement: last.measurement, threshold: last.threshold, axis: last.axis, message: last.message }),
     severity: last.severity,
-    status: last.status === ALERT_STATUS.ACTIVE && expiredByEnd ? ALERT_STATUS.STALE : last.status,
+    status: last.status,
     resolvedAt: last.status === ALERT_STATUS.RESOLVED ? last.timestamp : null,
     updatedAt: latestInRange ? alert.updatedAt : last.timestamp,
     peakSeverity,

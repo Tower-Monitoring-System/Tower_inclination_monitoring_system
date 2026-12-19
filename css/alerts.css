@@ -993,7 +993,50 @@
   }
 }
 
+.alert-status-badge.stale,
+.alert-timeline-state.stale {
+  color: #56667a;
+  background: #e9eef4;
+}
+
+.alert-timeline-heading {
+  margin: 14px 0 6px;
+  color: var(--text-strong);
+  font-weight: 750;
+  text-align: start;
+}
+
 .alert-timeline {
-  margin: 10px 0 0;
-  padding-inline-start: 1.25rem;
+  max-width: 35rem;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  text-align: start;
+}
+
+.alert-timeline li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 10px;
+  padding: 7px 0;
+  border-top: 1px solid var(--border);
+}
+
+.alert-timeline-state {
+  min-width: 68px;
+  padding: 4px 8px;
+  border-radius: 999px;
+  font-weight: 750;
+  text-align: center;
+}
+
+.alert-timeline-state.critical { color: #be2e46; background: var(--danger-soft); }
+.alert-timeline-state.warning { color: #a96600; background: var(--warning-soft); }
+.alert-timeline-state.resolved { color: #0d8059; background: var(--success-soft); }
+
+.alert-timeline time {
+  margin-inline-start: auto;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
 }

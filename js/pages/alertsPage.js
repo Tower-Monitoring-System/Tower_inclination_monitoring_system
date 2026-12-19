@@ -7,7 +7,7 @@ import {
   paginateAlerts,
   summarizeAlerts,
   summarizeAlertHistory
-} from "../logic/alertProcessor.js?v=20261220.12";
+} from "../logic/alertProcessor.js?v=20261220.16";
 import {
   NO_TOWERS_MESSAGE,
   renderTowerSelect,
@@ -589,15 +589,30 @@ export class AlertsPage {
       wrapper.append(dt, dd);
       list.append(wrapper);
     });
+    const heading = this.document.createElement("p");
+    heading.className = "alert-timeline-heading";
+    heading.textContent = "Event timeline";
     const timeline = this.document.createElement("ol");
     timeline.className = "alert-timeline";
-    for (const change of alert.transitions) {
+    timeline.setAttribute("aria-label", "Event timeline");
+    for (const [index, change] of alert.transitions.entries()) {
       const item = this.document.createElement("li");
-      const label = change.status === ALERT_STATUS.STALE ? "Stale" : change.severity;
-      item.textContent = `${formatDateTime(change.timestamp)} · ${label[0].toUpperCase() + label.slice(1)}`;
+      const label = this.document.createElement("span");
+      const state = change.status === ALERT_STATUS.STALE ? change.status : change.severity;
+      label.className = `alert-timeline-state ${state}`;
+      label.textContent = state.charAt(0).toUpperCase() + state.slice(1);
+      const description = this.document.createElement("span");
+      description.textContent = change.reason === "reading-expired" ? "No new reading within 90 minutes"
+        : change.reason === "reference-changed" ? "Measurement reference changed"
+        : index === 0 ? "Alert triggered"
+        : change.status === ALERT_STATUS.RESOLVED ? "Reading returned to normal" : "Severity changed";
+      const time = this.document.createElement("time");
+      time.dateTime = new Date(change.timestamp).toISOString();
+      time.textContent = formatDateTime(change.timestamp);
+      item.append(label, description, time);
       timeline.append(item);
     }
-    cell.append(list, timeline);
+    cell.append(list, heading, timeline);
     row.append(cell);
     return row;
   }

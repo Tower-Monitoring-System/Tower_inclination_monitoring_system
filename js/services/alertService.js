@@ -1,7 +1,6 @@
-import { ALERT_STATUS } from "../core/constants.js?v=20261220.7";
 import { GravityTilt } from "../logic/gravityTilt.js?v=20261220.12";
 import { createAlertConfiguration } from "../core/settingsDefaults.js?v=20261220.12";
-import { createAlertsFromReadings, summarizeAlerts } from "../logic/alertProcessor.js?v=20261220.12";
+import { createAlertsFromReadings, expireAlert, summarizeAlerts } from "../logic/alertProcessor.js?v=20261220.16";
 
 import { MeasurementPeriods } from "../logic/historyPeriods.js?v=20261220.12";
 
@@ -45,10 +44,7 @@ export class AlertService {
       configuration
     });
     this.derived.set(result.readings, { settingsKey, alerts });
-    const datedAlerts = Object.freeze(alerts.map(alert => {
-      if (alert.status !== ALERT_STATUS.ACTIVE || GravityTilt.isFresh(alert.updatedAt, now)) return alert;
-      return Object.freeze({ ...alert, status: ALERT_STATUS.STALE, endedAt: GravityTilt.freshThrough(alert.updatedAt) });
-    }));
+    const datedAlerts = Object.freeze(alerts.map(alert => expireAlert(alert, now)));
     return Object.freeze({
       alerts: datedAlerts,
       source: result,
