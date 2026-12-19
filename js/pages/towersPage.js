@@ -1,9 +1,9 @@
-import { createAlertConfiguration } from "../core/settingsDefaults.js?v=20261220.5";
-import { TowerTrendChart } from "../components/TowerTrendChart.js?v=20261220.5";
-import { TowerVectorChart } from "../components/TowerVectorChart.js?v=20261220.5";
-import { GravityTilt } from "../logic/gravityTilt.js?v=20261220.5";
-import { MeasurementPeriods } from "../logic/historyPeriods.js?v=20261220.5";
-import { TOWERS_CONFIG } from "../core/config.js?v=20261220.5";
+import { createAlertConfiguration } from "../core/settingsDefaults.js?v=20261220.6";
+import { TowerTrendChart } from "../components/TowerTrendChart.js?v=20261220.6";
+import { TowerVectorChart } from "../components/TowerVectorChart.js?v=20261220.6";
+import { GravityTilt } from "../logic/gravityTilt.js?v=20261220.6";
+import { MeasurementPeriods } from "../logic/historyPeriods.js?v=20261220.6";
+import { TOWERS_CONFIG } from "../core/config.js?v=20261220.6";
 import {
   createTowerViewModel,
   latestFreshTowerReading,
@@ -11,7 +11,7 @@ import {
   mergeTowerReadings,
   normalizeTowerReading,
   shiftLocalDate
-} from "../logic/towerMonitoringProcessor.js?v=20261220.5";
+} from "../logic/towerMonitoringProcessor.js?v=20261220.6";
 
 const STATUS_LABELS = Object.freeze({
   normal: "Stable",
@@ -556,7 +556,8 @@ export class TowersPage {
   renderReadingStatus(viewModel) {
     const readingStatus = viewModel?.latest ? viewModel.readingStatus : null;
     const statusClass = readingStatus ?? "unavailable";
-    const label = readingStatus === "unavailable" && viewModel.baselineVector
+    const label = viewModel?.baselineConfigError ? "Baseline configuration error"
+      : readingStatus === "unavailable" && viewModel.baselineVector
       ? "Assessment unavailable"
       : STATUS_LABELS[readingStatus] ?? "Unavailable";
     this.elements.selectedStatus.className = `tower-status-badge ${statusClass}`;

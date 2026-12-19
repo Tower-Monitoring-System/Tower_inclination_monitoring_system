@@ -1,4 +1,4 @@
-import { STORAGE_KEYS } from "../core/constants.js?v=20261220.5";
+import { STORAGE_KEYS } from "../core/constants.js?v=20261220.6";
 export class SettingsRepository {
   constructor(browserWindow = window) {
     this.window = browserWindow;

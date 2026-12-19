@@ -1,8 +1,8 @@
-import { STATION_STATUS } from "../core/constants.js?v=20261220.5";
-import { createAlertConfiguration } from "../core/settingsDefaults.js?v=20261220.5";
-import { GravityTilt } from "./gravityTilt.js?v=20261220.5";
+import { STATION_STATUS } from "../core/constants.js?v=20261220.6";
+import { createAlertConfiguration } from "../core/settingsDefaults.js?v=20261220.6";
+import { GravityTilt } from "./gravityTilt.js?v=20261220.6";
 
-import { MeasurementPeriods } from "./historyPeriods.js?v=20261220.5";
+import { MeasurementPeriods } from "./historyPeriods.js?v=20261220.6";
 
 const DIRECTION_LABELS = ["+X", "+X / +Y", "+Y", "−X / +Y", "−X", "−X / −Y", "−Y", "+X / −Y"];
 const VIETNAM_TIME = new Intl.DateTimeFormat("en-CA", {
@@ -171,6 +171,7 @@ export function createTowerViewModel(station, readings, options = {}) {
     ? absoluteDirectionRadians : orientation?.directionRadians;
   return Object.freeze({
     station,
+    baselineConfigError: configuration.baselineConfigError === true,
     latest,
     visibleReadings,
     currentVector: currentVector ?? null,

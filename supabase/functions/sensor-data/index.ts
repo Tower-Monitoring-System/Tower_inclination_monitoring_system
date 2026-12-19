@@ -24,16 +24,59 @@ const MonitoringSettings = (() => {
     return { ...(reference ? { baseline: reference } : {}), ...(limits ? { inclination: limits } : {}) };
   }
 
-  function revisions(value: any) {
-    if (!Array.isArray(value)) return [];
-    return value.flatMap(change => {
-      const reference = typeof change?.scope === "string" && change.scope.length <= 512 ? baseline(change.baseline) : null;
-      const limits = inclination(change?.inclination);
-      if (!Number.isSafeInteger(change?.effectiveFrom) || change.effectiveFrom < 0 || (!reference && !limits)) return [];
-      return [{ effectiveFrom: change.effectiveFrom,
-        ...(reference ? { baseline: reference, scope: change.scope } : {}),
-        ...(limits ? { inclination: limits } : {}) }];
-    });
+  function parseScope(scope: string | null) {
+    if (typeof scope !== "string" || scope.length > 512) return null;
+    if (/^unprofiled:(?:-1|[0-9]+)$/.test(scope)) return [];
+    try {
+      const key = JSON.parse(scope);
+      if (Array.isArray(key) && key.length === 3 && typeof key[0] === "string" && key[0].trim() &&
+          ["roll-folded-pitch", "roll-principal-pitch"].includes(key[1]) &&
+          Number.isSafeInteger(key[2]) && key[2] >= 0) return key;
+    } catch {
+      return null;
+    }
+    return null;
+  }
+
+  function binding(change: any, towerId: any, key: any) {
+    if (!Object.hasOwn(change, "towerId") && !Object.hasOwn(change, "coordinateConvention") &&
+        !Object.hasOwn(change, "measurementPeriod")) return {};
+    const { coordinateConvention, measurementPeriod } = change;
+    if (change.towerId !== towerId || !["roll-folded-pitch", "roll-principal-pitch"].includes(coordinateConvention) ||
+        (coordinateConvention === "roll-principal-pitch" && Math.abs(change.baseline.y) > 90)) return null;
+    if (!key.length) return measurementPeriod === null ? { towerId, coordinateConvention, measurementPeriod: null } : null;
+    if (measurementPeriod?.firmware !== key[0] || coordinateConvention !== key[1] ||
+        measurementPeriod?.effectiveFrom !== key[2] || change.effectiveFrom < key[2]) return null;
+    const end = measurementPeriod.effectiveThrough;
+    if (end !== null && (!Number.isSafeInteger(end) || end < change.effectiveFrom)) return null;
+    return { towerId, coordinateConvention, measurementPeriod: {
+      firmware: key[0], effectiveFrom: key[2], effectiveThrough: end
+    } };
+  }
+
+  function revisions(value: any, towerId: any) {
+    if (!Array.isArray(value)) return null;
+    const result = [];
+    let previous = -1;
+    for (const change of value) {
+      const edits = changes(change);
+      if (!edits || !Number.isSafeInteger(change.effectiveFrom) || change.effectiveFrom < 0 ||
+          change.effectiveFrom < previous) return null;
+      let reference = {};
+      if (edits.baseline) {
+        const key = parseScope(change.scope);
+        if (!key || (key.length && (change.effectiveFrom < key[2] ||
+            (key[1] === "roll-principal-pitch" && Math.abs(edits.baseline.y) > 90)))) return null;
+        const savedBinding = binding(change, towerId, key);
+        if (!savedBinding) return null;
+        reference = { scope: change.scope, ...savedBinding };
+      } else if (["scope", "towerId", "coordinateConvention", "measurementPeriod"].some(field => Object.hasOwn(change, field))) {
+        return null;
+      }
+      previous = change.effectiveFrom;
+      result.push({ effectiveFrom: previous, ...edits, ...reference });
+    }
+    return result;
   }
 
   function at(revisions: any, timestamp: number, scope: string | null) {
@@ -42,7 +85,8 @@ const MonitoringSettings = (() => {
     for (let index = (revisions?.length ?? 0) - 1; index >= 0; index -= 1) {
       const change = revisions[index];
       if (change.effectiveFrom > timestamp) continue;
-      if (!reference && change.baseline && change.scope === scope) reference = change;
+      if (!reference && change.baseline && change.scope === scope &&
+          !(Number.isFinite(change.measurementPeriod?.effectiveThrough) && change.measurementPeriod.effectiveThrough < timestamp)) reference = change;
       if (!limits && change.inclination) limits = change.inclination;
       if (reference && limits) break;
     }
@@ -386,13 +430,14 @@ function normalizeMeasurementPeriods(value: unknown, towerId: unknown) {
 
 function normalizeMonitoring(value: unknown, towerId: unknown) {
   if (!value || typeof value !== "object") return null;
-  const { baseline, inclination, spatialTiltFrom, coordinateFrom, measurementPeriods, settingsRevisions, settings } = value as {
+  const { baseline, inclination, spatialTiltFrom, coordinateFrom, measurementPeriods, settingsRevisions, settings, baselineConfigError: upstreamBaselineError } = value as {
     baseline?: Record<string, unknown> | null;
     inclination?: Record<string, unknown> | null;
     spatialTiltFrom?: unknown;
     coordinateFrom?: unknown;
     measurementPeriods?: unknown;
     settingsRevisions?: unknown;
+    baselineConfigError?: unknown;
     settings?: unknown;
   };
   const x = normalizeNumber(inclination?.x, 0.1, 90);
@@ -409,10 +454,11 @@ function normalizeMonitoring(value: unknown, towerId: unknown) {
   const from = normalizeNumber(spatialTiltFrom, 0, Number.MAX_SAFE_INTEGER);
   const xyFrom = normalizeNumber(coordinateFrom, 0, Number.MAX_SAFE_INTEGER);
   const periods = normalizeMeasurementPeriods(measurementPeriods, towerId);
-  const revisions = MonitoringSettings.revisions(settingsRevisions);
-  const editor = MonitoringSettings.editor(settings);
+  const revisions = settingsRevisions === undefined ? [] : MonitoringSettings.revisions(settingsRevisions, towerId);
+  const baselineConfigError = upstreamBaselineError === true || revisions === null;
+  const editor = baselineConfigError ? null : MonitoringSettings.editor(settings);
   return {
-    baseline: baselineX === null || baselineY === null ? null : {
+    baseline: baselineConfigError || baselineX === null || baselineY === null ? null : {
       x: baselineX, y: baselineY, ...(z === null ? {} : { z }),
       ...(effectiveFrom === null ? {} : { effectiveFrom })
     },
@@ -420,7 +466,8 @@ function normalizeMonitoring(value: unknown, towerId: unknown) {
     ...(from === null ? {} : { spatialTiltFrom: from }),
     ...(xyFrom === null ? {} : { coordinateFrom: xyFrom }),
     ...(periods.length ? { measurementPeriods: periods } : {}),
-    ...(revisions.length ? { settingsRevisions: revisions } : {}),
+    ...(baselineConfigError ? { baselineConfigError: true } : {}),
+    ...(!baselineConfigError && revisions?.length ? { settingsRevisions: revisions } : {}),
     ...(editor ? { settings: editor } : {})
   };
 }

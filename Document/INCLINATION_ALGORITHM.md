@@ -43,3 +43,11 @@ Bài báo mô tả ngưỡng 0,30° và độ lệch vô hướng qua các phư�
 Lưu baseline qua Website tạo một phiên bản mới theo từng Tower trong `SENSOR_MONITORING_SETTINGS:<Tower ID>`, có hiệu lực từ giây kế tiếp theo đồng hồ máy chủ. Khởi động lại trình duyệt hoặc Apps Script vẫn đọc các phiên bản đã lưu. Giữ các phiên bản cũ để xem lại mẫu theo thời điểm đo. Giá trị legacy có xác nhận nhưng thiếu mốc hiệu lực chỉ dùng cho mẫu trực tiếp. Nếu chưa xác minh quy ước X/Y, hãy khai báo kỳ thực tế trước khi lưu baseline. Độ mới của mẫu không xác nhận quy ước X/Y hoặc Z.
 
 Master ghi theo giờ Việt Nam. Các mẫu quá 90 phút vẫn có thể truy xuất và xem trong lịch sử. Biểu đồ thể hiện khoảng cách theo timestamp. Dữ liệu đến sai thứ tự được sắp theo thời gian, với dòng hợp lệ nằm sau cùng được chọn nếu trùng timestamp. Giới hạn truy xuất 20.000 dòng hiện hành vẫn áp dụng.
+
+## Lỗi và khôi phục lịch sử baseline
+
+Mỗi lần lưu baseline mới ghi Tower ID, thời điểm hiệu lực, quy ước X/Y đã xác minh và thông tin kỳ đo đang áp dụng. Với Tower đang dùng cấu hình legacy đã xác nhận và chưa có kỳ trong danh mục, bản ghi giữ quy ước đã xác minh cùng phạm vi legacy. Baseline có mốc hiệu lực hợp lệ vẫn dùng cho mẫu cũ hơn 90 phút. Các bản ghi cũ thiếu thông tin quy ước chỉ được dùng khi nguồn cấu hình đã xác minh cung cấp quy ước của chính mẫu đó.
+
+Nếu `SENSOR_MONITORING_SETTINGS:<Tower ID>` chứa JSON lỗi, phiên bản sai thứ tự, baseline không hợp lệ hoặc thông tin thuộc Tower khác, Website báo **Baseline configuration error**. Cảnh báo nghiêng và Physical Tilt của Tower đó tạm dừng, kể cả khi Script Properties còn baseline dự phòng. Dữ liệu đo gốc, cảnh báo pin và góc tuyệt đối có quy ước đã xác minh vẫn được xử lý.
+
+Để khôi phục, sao lưu giá trị lỗi để đối chiếu, rồi thay đúng Script Property của Tower bằng toàn bộ mảng JSON từ bản sao đã xác minh. Giữ nguyên mốc hiệu lực, Tower ID, thứ tự phiên bản, quy ước và phạm vi từng baseline. Tải lại cài đặt và đối chiếu với một mẫu lịch sử trước khi cập nhật thêm. Việc xóa thuộc tính hoặc điền mảng rỗng sẽ mất lịch sử và không phải quy trình khôi phục.

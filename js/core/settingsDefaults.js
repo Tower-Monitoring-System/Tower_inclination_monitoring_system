@@ -55,6 +55,7 @@ export function createAlertConfiguration(settings = DEFAULT_SYSTEM_SETTINGS, mon
   const normalized = mergeSystemSettings(settings);
   return Object.freeze({
     baseline: monitoring?.baseline ?? null,
+    baselineConfigError: monitoring?.baselineConfigError === true,
     inclination: monitoring?.inclination ?? null,
     spatialTiltFrom: monitoring?.spatialTiltFrom ?? null,
     towerId: monitoring?.towerId ?? null,

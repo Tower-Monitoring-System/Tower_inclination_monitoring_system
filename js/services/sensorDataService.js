@@ -1,9 +1,9 @@
-import { MeasurementPeriods } from "../logic/historyPeriods.js?v=20261220.5";
-import { MonitoringSettings } from "../logic/monitoringSettings.js";
-import { GravityTilt } from "../logic/gravityTilt.js?v=20261220.5";
-import { SENSOR_DATA_CONFIG } from "../core/config.js?v=20261220.5";
+import { MeasurementPeriods } from "../logic/historyPeriods.js?v=20261220.6";
+import { MonitoringSettings } from "../logic/monitoringSettings.js?v=20261220.6";
+import { GravityTilt } from "../logic/gravityTilt.js?v=20261220.6";
+import { SENSOR_DATA_CONFIG } from "../core/config.js?v=20261220.6";
 import { SUPABASE_CONFIG } from "../core/supabaseConfig.js";
-import { normalizeSensorListPayload } from "../logic/sensorDataProcessor.js?v=20261220.5";
+import { normalizeSensorListPayload } from "../logic/sensorDataProcessor.js?v=20261220.6";
 import { getSupabaseClient } from "./supabaseClient.js?v=20260901.1";
 
 export class SensorDataRequestError extends Error {
@@ -58,7 +58,8 @@ export class SensorDataService {
           return ["date", "time", "x", "y", "z", "battery"].every(key => reading[key] === next[key]);
         });
         const saved = entry.result?.meta.monitoring;
-        const newer = (saved?.settings?.revision ?? 0) > (result.meta.monitoring?.settings?.revision ?? 0);
+        const newer = !result.meta.monitoring?.baselineConfigError &&
+          (saved?.settings?.revision ?? 0) > (result.meta.monitoring?.settings?.revision ?? 0);
         entry.result = Object.freeze({
           ...result,
           readings: same ? previous : result.readings,
@@ -282,12 +283,13 @@ function readMonitoring(monitoring, towerId) {
   if (!monitoring || typeof monitoring !== "object") return null;
   const { baseline, inclination, spatialTiltFrom, coordinateFrom, measurementPeriods, settingsRevisions, settings } = monitoring;
   const periods = MeasurementPeriods.normalize(measurementPeriods, towerId);
-  const revisions = MonitoringSettings.revisions(settingsRevisions);
-  const editor = MonitoringSettings.editor(settings);
+  const revisions = settingsRevisions === undefined ? [] : MonitoringSettings.revisions(settingsRevisions, towerId);
+  const baselineConfigError = monitoring.baselineConfigError === true || revisions === null;
+  const editor = baselineConfigError ? null : MonitoringSettings.editor(settings);
   const limits = MonitoringSettings.inclination(inclination);
   return Object.freeze({
     towerId,
-    baseline: GravityTilt.hasAngles(baseline) ? Object.freeze({
+    baseline: !baselineConfigError && GravityTilt.hasAngles(baseline) ? Object.freeze({
       x: baseline.x, y: baseline.y,
       ...(GravityTilt.isAngle(baseline.z) && baseline.z >= 0 ? { z: baseline.z } : {}),
       ...(Number.isSafeInteger(baseline.effectiveFrom) && baseline.effectiveFrom >= 0
@@ -297,7 +299,8 @@ function readMonitoring(monitoring, towerId) {
     ...(Number.isSafeInteger(spatialTiltFrom) && spatialTiltFrom >= 0 ? { spatialTiltFrom } : {}),
     ...(Number.isSafeInteger(coordinateFrom) && coordinateFrom >= 0 ? { coordinateFrom } : {}),
     ...(periods.length ? { measurementPeriods: periods } : {}),
-    ...(revisions.length ? { settingsRevisions: revisions } : {}),
+    ...(baselineConfigError ? { baselineConfigError: true } : {}),
+    ...(!baselineConfigError && revisions?.length ? { settingsRevisions: revisions } : {}),
     ...(editor ? { settings: editor } : {})
   });
 }

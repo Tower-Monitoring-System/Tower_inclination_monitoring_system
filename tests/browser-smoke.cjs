@@ -260,6 +260,12 @@ const initialRows = [
     assert.equal(await page.locator('#towerSelectedStatus').textContent(), 'Unavailable');
     assert.equal(await page.locator('#towerTiltAssessment').textContent(), 'Unavailable');
     assert.equal(await page.locator('#towerBaselineLegend').isVisible(), false);
+    monitoring.baselineConfigError = true;
+    await page.locator('#towerDayPicker').fill('2026-10-07');
+    await page.locator('#towerRefreshButton').click();
+    await page.waitForFunction(() => document.querySelector('#towerSelectedStatus').textContent === 'Baseline configuration error');
+    assert.notEqual(await page.locator('#towerCurrentX').textContent(), '—');
+    assert.equal(await page.locator('#towerResultant').textContent(), '—');
     assert.deepEqual(errors, []);
     console.log('BROWSER_SMOKE_OK: shared polling, Excel, tower management, 3D with and without baseline, history, Figure 11 workbook rows, desktop/mobile; source requests=' + calls.length);
   } catch (error) {

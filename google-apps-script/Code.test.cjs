@@ -686,3 +686,13 @@ test('baseline changes start a new inclination notification even when battery al
   assert.equal(restarted.sent.length, 0, 'persisted reference and channel state suppress duplicate sends');
   assert.equal(restarted.context.diagnoseEmailAlertService().relativeTiltDegrees.toFixed(2), '0.50');
 });
+
+test('Apps Script suppresses inclination from a corrupt baseline without suppressing battery email', () => {
+  const h = harness({ 'SENSOR_MONITORING_SETTINGS:TWR-01': 'bad-json' });
+  h.process({ x: 8, z: 1, battery: 9 });
+  h.send();
+  assert.equal(h.sent.length, 1);
+  assert.equal(h.sent[0].alert_count, '1');
+  assert.match(h.sent[0].subject, /Battery Critical/);
+  assert.equal(h.context.diagnoseEmailAlertService().baselineConfigError, true);
+});

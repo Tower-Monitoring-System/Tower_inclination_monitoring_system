@@ -158,3 +158,35 @@ test("unverified metadata and Yaw never promote raw Z or freshness into a coordi
   assert.equal(result.orientation, null);
   assert.equal(result.structuralTiltDegrees, null);
 });
+
+test('a corrupt tower baseline history keeps raw, absolute tilt and battery alerts available', async () => {
+  const { createTowerViewModel, createAlertsFromReadings, GravityTilt } = await getModules();
+  const active = { ...period, zConvention: 'structural-tilt', aggregation: 'raw', effectiveThrough: null };
+  const record = reading(9, { x: 4, y: 0, battery: 9 });
+  const configuration = { towerId, baselineConfigError: true, measurementPeriods: [active],
+    inclination: GravityTilt.defaults, battery: { warning: 12.8, critical: 10 } };
+  const view = createTowerViewModel(station, [record], { configuration, now });
+  assert.equal(view.latest, record);
+  assert.equal(view.baselineConfigError, true);
+  assert.equal(view.relativeTiltDegrees, null);
+  assert.equal(view.assessment, null);
+  assert.ok(view.absoluteTiltDegrees > 0);
+  assert.deepEqual(createAlertsFromReadings([record], { configuration, defaultTowerId: towerId, now })
+    .map(alert => alert.type), ['battery']);
+});
+
+test('a bound historical reference is valid only for its recorded tower, period and effective times', async () => {
+  const { MeasurementPeriods } = await getModules();
+  const active = { ...period, aggregation: 'raw', effectiveThrough: null };
+  const changed = {
+    towerId, coordinateConvention: active.coordinateConvention, effectiveFrom: start + hour,
+    measurementPeriod: { firmware: active.firmware, effectiveFrom: start, effectiveThrough: start + 3 * hour },
+    scope: JSON.stringify([active.firmware, active.coordinateConvention, start]), baseline: { x: .2, y: .4 }
+  };
+  const settings = await import('../js/logic/monitoringSettings.js');
+  assert.equal(settings.MonitoringSettings.revisions([changed], 'TWR-08'), null);
+  const configuration = { measurementPeriods: [active], settingsRevisions: [changed] };
+  assert.ok(MeasurementPeriods.evaluate(reading(0), configuration, now, towerId).orientation.relativeTiltDegrees > 0);
+  assert.equal(MeasurementPeriods.evaluate(reading(2), configuration, now, towerId).orientation.relativeTiltDegrees, 0);
+  assert.ok(MeasurementPeriods.evaluate(reading(4), configuration, now, towerId).orientation.relativeTiltDegrees > 0);
+});

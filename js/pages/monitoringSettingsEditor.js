@@ -1,6 +1,6 @@
-import { GravityTilt } from "../logic/gravityTilt.js?v=20261220.5";
-import { MeasurementPeriods } from "../logic/historyPeriods.js?v=20261220.5";
-import { MonitoringSettings } from "../logic/monitoringSettings.js";
+import { GravityTilt } from "../logic/gravityTilt.js?v=20261220.6";
+import { MeasurementPeriods } from "../logic/historyPeriods.js?v=20261220.6";
+import { MonitoringSettings } from "../logic/monitoringSettings.js?v=20261220.6";
 import { renderTowerSelect, resolveSelectedTowerId } from "../logic/towerSelection.js";
 
 export class MonitoringSettingsEditor {
@@ -70,7 +70,9 @@ export class MonitoringSettingsEditor {
       const [group, axis] = field.dataset.monitoringValue.split(".");
       field.value = (this.settings ?? monitoring)?.[group]?.[axis] ?? "";
     }
-    this.status.textContent = this.settings?.writeEnabled ? "" : "Settings editing is unavailable on the server.";
+    this.status.textContent = monitoring?.baselineConfigError
+      ? "Baseline configuration error. Restore the verified settings backup in Apps Script."
+      : this.settings?.writeEnabled ? "" : "Settings editing is unavailable on the server.";
     this.updateControls();
   }
 

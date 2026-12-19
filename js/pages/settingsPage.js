@@ -1,6 +1,6 @@
-import { SETTINGS_LIMITS, mergeSystemSettings } from "../core/settingsDefaults.js?v=20261220.5";
+import { SETTINGS_LIMITS, mergeSystemSettings } from "../core/settingsDefaults.js?v=20261220.6";
 
-import { MonitoringSettingsEditor } from "./monitoringSettingsEditor.js";
+import { MonitoringSettingsEditor } from "./monitoringSettingsEditor.js?v=20261220.6";
 
 function setNestedValue(target, path, value) {
   const [group, field] = path.split(".");

@@ -1,5 +1,5 @@
-import { MonitoringSettings } from "./monitoringSettings.js";
-import { GravityTilt } from "./gravityTilt.js?v=20261220.5";
+import { MonitoringSettings } from "./monitoringSettings.js?v=20261220.6";
+import { GravityTilt } from "./gravityTilt.js?v=20261220.6";
 
 export const MeasurementPeriods = (() => {
   const maximumGapMs = 90 * 60 * 1000;
@@ -83,15 +83,18 @@ export const MeasurementPeriods = (() => {
 
   function selectedSettings(configuration, timestamp, towerId, now = timestamp) {
     const policy = policyAt({ timestamp }, configuration, now, towerId);
+    if (configuration.baselineConfigError) return { policy, baseline: null, inclination: null };
     if (!configuration.settingsRevisions?.length || (configuration.towerId && configuration.towerId !== towerId)) {
       return { policy, baseline: policy.baseline, inclination: configuration.inclination };
     }
     const scope = referenceScope(configuration.measurementPeriods, towerId, timestamp);
     const { reference, limits } = MonitoringSettings.at(configuration.settingsRevisions, timestamp, scope);
+    const convention = reference?.coordinateConvention;
+    const incompatible = convention && policy.coordinateConvention !== unknown && convention !== policy.coordinateConvention;
     return {
       policy,
       reference,
-      baseline: reference?.baseline ?? policy.baseline ?? null,
+      baseline: incompatible ? null : reference?.baseline ?? policy.baseline ?? null,
       inclination: limits ?? configuration.inclination
     };
   }
@@ -100,7 +103,9 @@ export const MeasurementPeriods = (() => {
     if (!GravityTilt.isPlausibleTimestamp(reading?.timestamp, now)) return {};
     const { policy, reference, baseline: selectedBaseline, inclination } =
       selectedSettings(configuration, reading.timestamp, towerId, now);
-    const convention = policy.coordinateConvention;
+    // A saved reference carries verified X/Y provenance even after an undated fallback expires.
+    const convention = policy.coordinateConvention === unknown && selectedBaseline
+      ? reference?.coordinateConvention ?? unknown : policy.coordinateConvention;
     const angles = coordinateReading(reading, convention);
     const baseline = coordinateReading(selectedBaseline, convention);
     const frame = GravityTilt.referenceFrame(baseline);

@@ -26,7 +26,7 @@ function harness(rows, sheetHeaders = headers, writable = false) {
   };
   const context = vm.createContext({
     console: { error() {}, log() {}, warn() {} },
-    PropertiesService: { getScriptProperties: () => ({ getProperty: name => properties[name] || null, getProperties: () => ({ ...properties }), setProperty: (name, value) => { properties[name] = value; } }) },
+    PropertiesService: { getScriptProperties: () => ({ getProperty: name => properties[name] ?? null, getProperties: () => ({ ...properties }), setProperty: (name, value) => { properties[name] = value; } }) },
     SpreadsheetApp: { openById(id) {
       opens++;
       assert.equal(id, 'sheet');
@@ -219,4 +219,43 @@ test("authorized reference and threshold edits use a revision and take effect on
   assert.equal(next.orientation.relativeTiltDegrees, 0);
   assert.equal(next.assessment.threshold, .3);
   assert.equal(h.read().data[0].X, 1);
+});
+
+test('corrupt baseline history blocks fallback and can be restored from a verified backup', () => {
+  const h = harness([sample(1)], headers, true);
+  const writeToken = 'test-monitoring-write-secret-with-32-bytes';
+  Object.assign(h.properties, {
+    SENSOR_MONITORING_WRITE_SECRET: writeToken, ALERT_BASELINE_CONFIRMED: 'true',
+    ALERT_INITIAL_X: '1', ALERT_INITIAL_Y: '2'
+  });
+  const patch = { token: 'secret', writeToken, towerId: 'TWR-01', action: 'write-monitoring',
+    revision: 0, changes: { baseline: { x: 2, y: 2 } } };
+  const key = 'SENSOR_MONITORING_SETTINGS:TWR-01';
+  const saved = h.read(patch);
+  assert.equal(saved.ok, true);
+  const backup = h.properties[key];
+  const [revision] = saved.meta.monitoring.settingsRevisions;
+  assert.equal(revision.towerId, 'TWR-01');
+  assert.equal(revision.coordinateConvention, 'roll-folded-pitch');
+  assert.equal(revision.measurementPeriod, null);
+  for (const invalid of ['', '{', 'null', JSON.stringify([{ ...revision, towerId: 'TWR-02' }]),
+    JSON.stringify([{ ...revision, baseline: { x: '2', y: 2 },
+      inclination: { x: .3, y: .3, relativeWarning: .3, relativeCritical: .75 } }]),
+    JSON.stringify([revision, { ...revision, effectiveFrom: revision.effectiveFrom - 1 }])]) {
+    h.properties[key] = invalid;
+    const bad = h.read();
+    assert.equal(bad.meta.monitoring.baselineConfigError, true);
+    assert.equal(bad.meta.monitoring.baseline, null);
+    assert.equal(bad.data.length, 1);
+    assert.equal(h.read(patch).errorCode, 'SETTINGS_UNAVAILABLE');
+    assert.equal(h.properties[key], invalid);
+  }
+  h.properties[key] = backup;
+  const monitoring = h.read().meta.monitoring;
+  const captured = revision.effectiveFrom;
+  Object.assign(h.context, { monitoring, captured });
+  const measurements = JSON.parse(vm.runInContext(`JSON.stringify([captured-1, captured, captured+7200000].map(timestamp =>
+    MeasurementPeriods.evaluate({ x: 2, y: 2, timestamp }, monitoring, captured+7200000, 'TWR-01').orientation?.relativeTiltDegrees))`, h.context));
+  assert.deepEqual(measurements, [null, 0, 0]);
+  assert.equal(monitoring.baselineConfigError, undefined);
 });

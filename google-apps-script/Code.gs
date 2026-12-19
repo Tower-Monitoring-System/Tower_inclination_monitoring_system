@@ -239,15 +239,18 @@ const MeasurementPeriods = (() => {
 
   function selectedSettings(configuration, timestamp, towerId, now = timestamp) {
     const policy = policyAt({ timestamp }, configuration, now, towerId);
+    if (configuration.baselineConfigError) return { policy, baseline: null, inclination: null };
     if (!configuration.settingsRevisions?.length || (configuration.towerId && configuration.towerId !== towerId)) {
       return { policy, baseline: policy.baseline, inclination: configuration.inclination };
     }
     const scope = referenceScope(configuration.measurementPeriods, towerId, timestamp);
     const { reference, limits } = MonitoringSettings.at(configuration.settingsRevisions, timestamp, scope);
+    const convention = reference?.coordinateConvention;
+    const incompatible = convention && policy.coordinateConvention !== unknown && convention !== policy.coordinateConvention;
     return {
       policy,
       reference,
-      baseline: reference?.baseline ?? policy.baseline ?? null,
+      baseline: incompatible ? null : reference?.baseline ?? policy.baseline ?? null,
       inclination: limits ?? configuration.inclination
     };
   }
@@ -256,7 +259,9 @@ const MeasurementPeriods = (() => {
     if (!GravityTilt.isPlausibleTimestamp(reading?.timestamp, now)) return {};
     const { policy, reference, baseline: selectedBaseline, inclination } =
       selectedSettings(configuration, reading.timestamp, towerId, now);
-    const convention = policy.coordinateConvention;
+    // A saved reference carries verified X/Y provenance even after an undated fallback expires.
+    const convention = policy.coordinateConvention === unknown && selectedBaseline
+      ? reference?.coordinateConvention ?? unknown : policy.coordinateConvention;
     const angles = coordinateReading(reading, convention);
     const baseline = coordinateReading(selectedBaseline, convention);
     const frame = GravityTilt.referenceFrame(baseline);
@@ -376,16 +381,59 @@ const MonitoringSettings = (() => {
     return { ...(reference ? { baseline: reference } : {}), ...(limits ? { inclination: limits } : {}) };
   }
 
-  function revisions(value) {
-    if (!Array.isArray(value)) return [];
-    return value.flatMap(change => {
-      const reference = typeof change?.scope === "string" && change.scope.length <= 512 ? baseline(change.baseline) : null;
-      const limits = inclination(change?.inclination);
-      if (!Number.isSafeInteger(change?.effectiveFrom) || change.effectiveFrom < 0 || (!reference && !limits)) return [];
-      return [{ effectiveFrom: change.effectiveFrom,
-        ...(reference ? { baseline: reference, scope: change.scope } : {}),
-        ...(limits ? { inclination: limits } : {}) }];
-    });
+  function parseScope(scope) {
+    if (typeof scope !== "string" || scope.length > 512) return null;
+    if (/^unprofiled:(?:-1|[0-9]+)$/.test(scope)) return [];
+    try {
+      const key = JSON.parse(scope);
+      if (Array.isArray(key) && key.length === 3 && typeof key[0] === "string" && key[0].trim() &&
+          ["roll-folded-pitch", "roll-principal-pitch"].includes(key[1]) &&
+          Number.isSafeInteger(key[2]) && key[2] >= 0) return key;
+    } catch {
+      return null;
+    }
+    return null;
+  }
+
+  function binding(change, towerId, key) {
+    if (!Object.hasOwn(change, "towerId") && !Object.hasOwn(change, "coordinateConvention") &&
+        !Object.hasOwn(change, "measurementPeriod")) return {};
+    const { coordinateConvention, measurementPeriod } = change;
+    if (change.towerId !== towerId || !["roll-folded-pitch", "roll-principal-pitch"].includes(coordinateConvention) ||
+        (coordinateConvention === "roll-principal-pitch" && Math.abs(change.baseline.y) > 90)) return null;
+    if (!key.length) return measurementPeriod === null ? { towerId, coordinateConvention, measurementPeriod: null } : null;
+    if (measurementPeriod?.firmware !== key[0] || coordinateConvention !== key[1] ||
+        measurementPeriod?.effectiveFrom !== key[2] || change.effectiveFrom < key[2]) return null;
+    const end = measurementPeriod.effectiveThrough;
+    if (end !== null && (!Number.isSafeInteger(end) || end < change.effectiveFrom)) return null;
+    return { towerId, coordinateConvention, measurementPeriod: {
+      firmware: key[0], effectiveFrom: key[2], effectiveThrough: end
+    } };
+  }
+
+  function revisions(value, towerId) {
+    if (!Array.isArray(value)) return null;
+    const result = [];
+    let previous = -1;
+    for (const change of value) {
+      const edits = changes(change);
+      if (!edits || !Number.isSafeInteger(change.effectiveFrom) || change.effectiveFrom < 0 ||
+          change.effectiveFrom < previous) return null;
+      let reference = {};
+      if (edits.baseline) {
+        const key = parseScope(change.scope);
+        if (!key || (key.length && (change.effectiveFrom < key[2] ||
+            (key[1] === "roll-principal-pitch" && Math.abs(edits.baseline.y) > 90)))) return null;
+        const savedBinding = binding(change, towerId, key);
+        if (!savedBinding) return null;
+        reference = { scope: change.scope, ...savedBinding };
+      } else if (["scope", "towerId", "coordinateConvention", "measurementPeriod"].some(field => Object.hasOwn(change, field))) {
+        return null;
+      }
+      previous = change.effectiveFrom;
+      result.push({ effectiveFrom: previous, ...edits, ...reference });
+    }
+    return result;
   }
 
   function at(revisions, timestamp, scope) {
@@ -394,7 +442,8 @@ const MonitoringSettings = (() => {
     for (let index = (revisions?.length ?? 0) - 1; index >= 0; index -= 1) {
       const change = revisions[index];
       if (change.effectiveFrom > timestamp) continue;
-      if (!reference && change.baseline && change.scope === scope) reference = change;
+      if (!reference && change.baseline && change.scope === scope &&
+          !(Number.isFinite(change.measurementPeriod?.effectiveThrough) && change.measurementPeriod.effectiveThrough < timestamp)) reference = change;
       if (!limits && change.inclination) limits = change.inclination;
       if (reference && limits) break;
     }
@@ -1948,6 +1997,7 @@ function diagnoseEmailAlertService() {
         ? snapshot.latestReading.date + " " + snapshot.latestReading.time : null;
       result.absoluteTiltDegrees = current?.measurement?.absoluteTiltDegrees ?? null;
       result.relativeTiltDegrees = current?.measurement?.relativeTiltDegrees ?? null;
+      result.baselineConfigError = config.baselineConfigError === true;
       result.tiltComponents = current?.measurement?.components ?? null;
       result.batteryVoltage = current ? current.reading.battery : null;
       result.lastSendError = queue.length > 0 ? queue[queue.length - 1].lastError || null : null;
@@ -2068,11 +2118,9 @@ function monitoringWriteSecret_(source) {
 
 function readMonitoringRevisions_(source, towerId) {
   var saved = source.getProperty(monitoringPropertyKey_(towerId));
-  if (!saved) return [];
+  if (saved === null) return [];
   try {
-    var revisions = JSON.parse(saved);
-    var normalized = MonitoringSettings.revisions(revisions);
-    return Array.isArray(revisions) && normalized.length === revisions.length ? normalized : null;
+    return MonitoringSettings.revisions(JSON.parse(saved), towerId);
   } catch (error) {
     return null;
   }
@@ -2108,7 +2156,12 @@ function writeMonitoringSettings_(request, properties, towerId) {
       return monitoringWriteError_("INVALID_SETTINGS", "Verify this tower’s active coordinate convention before saving its baseline.");
     }
 
-    revisions.push({ effectiveFrom, ...edits, ...(edits.baseline ? { scope: scope } : {}) });
+    var policy = current.policy;
+    var measurementPeriod = policy.firmware ? { firmware: policy.firmware,
+      effectiveFrom: policy.effectiveFrom, effectiveThrough: policy.effectiveThrough } : null;
+    revisions.push({ effectiveFrom, ...edits, ...(edits.baseline ? {
+      scope: scope, towerId: towerId, coordinateConvention: policy.coordinateConvention, measurementPeriod: measurementPeriod
+    } : {}) });
     var serialized = JSON.stringify(revisions);
     // Script Properties limit each value to 9 KB. Keep previous references intact when it is full.
     if (encodeURIComponent(serialized).replace(/%[0-9A-F]{2}/g, "x").length > 9000) {
@@ -2164,7 +2217,11 @@ function getInclinationConfig_(source, towerId = TELEMETRY_TOWER_ID) {
     if (coordinateFrom !== null) result.coordinateFrom = coordinateFrom;
   }
   var revisions = readMonitoringRevisions_(source, towerId);
-  var writeEnabled = revisions !== null && Boolean(monitoringWriteSecret_(source));
+  if (revisions === null) {
+    // A corrupt archive must never reactivate the legacy reference.
+    return { ...result, baseline: null, baselineConfigError: true };
+  }
+  var writeEnabled = Boolean(monitoringWriteSecret_(source));
   if (revisions?.length) result.settingsRevisions = revisions;
   if (writeEnabled || revisions?.length) {
     var current = MeasurementPeriods.selectedSettings(result, Date.now() + 1000, towerId);

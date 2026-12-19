@@ -336,3 +336,21 @@ test("monitoring updates require an operator, forward a distinct server secret a
   assert.equal(h.requests.length, 3);
   assert.equal((await h.request(towerId, 'operator', undefined, options)).status, 502, 'read-only upstream never acknowledges a write');
 });
+
+test('corrupt settings travel as an explicit per-tower error with raw rows', async () => {
+  const h = harness();
+  h.respond(async (_url, request) => {
+    const { towerId } = JSON.parse(request.body);
+    return new Response(JSON.stringify({ ok: true, data: [sample()], meta: { towerId, monitoring: {
+      baseline: { x: 1, y: 2 }, settings: { writeEnabled: true, revision: 3 },
+      ...(towerId === 'TWR-01' ? { settingsRevisions: [null] } : {})
+    } } }));
+  });
+  const bad = await (await h.request('TWR-01')).json();
+  assert.equal(bad.meta.monitoring.baselineConfigError, true);
+  assert.equal(bad.meta.monitoring.baseline, null);
+  assert.equal(bad.meta.monitoring.settings, undefined);
+  assert.equal(bad.data.length, 1);
+  const other = await (await h.request('TWR-02')).json();
+  assert.deepEqual(other.meta.monitoring.baseline, { x: 1, y: 2 });
+});
