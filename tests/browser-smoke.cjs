@@ -151,25 +151,46 @@ const initialRows = [
       getComputedStyle(element).gridTemplateColumns.split(' ').length), 5);
     await page.locator('[data-nav-target="Alerts"]').first().click();
     assert.equal(await page.locator('#alertsTableBody > tr:not(.alerts-detail-row)').count(), 1);
-    await page.locator('#alertsTimePeriod').selectOption('day');
+    const timeFilter = page.getByRole('group', { name: 'Time period' });
+    const allDates = timeFilter.getByRole('radio', { name: 'All dates' });
+    assert.equal(await allDates.isChecked(), true);
+    assert.equal(await page.locator('#alertsDay').isVisible(), false);
+    await allDates.focus();
+    await allDates.press('ArrowRight');
+    assert.equal(await timeFilter.getByRole('radio', { name: 'Day', exact: true }).isChecked(), true);
     await page.locator('#alertsDay').fill('2026-10-07');
     assert.equal(await page.locator('#alertsCriticalCount').textContent(), '1');
     assert.match(await page.locator('#alertsTableBody').textContent(), /10:08:30/);
-    await page.locator('#alertsTimePeriod').selectOption('month');
+    await timeFilter.getByRole('radio', { name: 'Month', exact: true }).check();
     await page.locator('#alertsMonth').fill('2026-11');
     assert.equal(await page.locator('#alertsTotalCount').textContent(), '0');
     assert.match(await page.locator('#alertsLiveSummary').textContent(), /1 Critical/);
-    await page.locator('#alertsTimePeriod').selectOption('year');
+    await timeFilter.getByRole('radio', { name: 'Year', exact: true }).check();
     await page.locator('#alertsYear').fill('2026');
     await page.locator('[data-alert-severity="critical"]').click();
     assert.equal(await page.locator('#alertsCriticalCount').textContent(), '1');
-    await page.locator('#alertsTimePeriod').selectOption('custom');
+    await timeFilter.getByRole('radio', { name: 'Custom', exact: true }).check();
     await page.locator('#alertsStart').fill('2026-10-07');
     await page.locator('#alertsEnd').fill('2026-10-07');
     await page.locator('#alertTypeFilter').selectOption('inclination');
     await page.locator('#alertSortOrder').selectOption('oldest');
     await page.locator('#alertsTableBody .alert-view-button').first().click();
     assert.match(await page.locator('.alert-timeline').textContent(), /10:08:10.*Critical/);
+    const timeBar = page.locator('.alerts-time-filters');
+    if (screenshots) {
+      await timeBar.screenshot({ path: path.join(screenshots, 'alerts-time-desktop.png') });
+    }
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.waitForFunction(() => document.querySelector('#sidebar').getBoundingClientRect().right <= 1);
+    assert.ok(await timeBar.evaluate(bar => bar.scrollWidth <= bar.clientWidth));
+    assert.equal(await page.locator('#alertsStart').isVisible(), true);
+    assert.equal(await page.locator('#alertsEnd').isVisible(), true);
+    if (screenshots) {
+      await timeBar.screenshot({ path: path.join(screenshots, 'alerts-time-mobile.png') });
+    }
+    await allDates.check();
+    assert.equal(await page.locator('#alertsStart').isVisible(), false);
+    await page.setViewportSize({ width: 1440, height: 1080 });
 
     await page.locator('[data-nav-target="List"]').first().click();
     assert.equal(await page.locator('#sensorTableBody > tr').count(), 3);
@@ -242,7 +263,7 @@ const initialRows = [
     assert.equal(await read.getAttribute('aria-busy'), 'false');
     assert.ok(calls.length > callsBeforeRead);
     assert.equal(settingsWrites.length, 0);
-    const save = settings.getByRole('button', { name: 'Save MPU6050 settings', exact: true });
+    const save = settings.getByRole('button', { name: 'Save', exact: true });
     assert.equal(await save.getAttribute('id'), 'saveMonitoringSettings');
     const xReference = page.locator('[data-monitoring-value="baseline.x"]');
     const yReference = page.locator('[data-monitoring-value="baseline.y"]');

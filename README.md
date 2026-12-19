@@ -45,7 +45,7 @@ Filter reconstructed events by Day, Month, Year, Custom dates, Tower, type, and 
 ---
 
 ### 4. System Settings & Tower Management
-After Calibrate and Set baseline on the mounted Node, enter its X/Y/Z reference in **System Settings** and select **Save MPU6050 settings**. A confirmed baseline time is optional. Apps Script stores the reference and thresholds for the selected tower. See the [inclination algorithm and baseline setup](Document/INCLINATION_ALGORITHM.md).
+After Calibrate and Set baseline on the mounted Node, enter its X/Y/Z reference in **System Settings** and select **Save**. A confirmed baseline time is optional. Apps Script stores the reference and thresholds for the selected tower. See the [inclination algorithm and baseline setup](Document/INCLINATION_ALGORITHM.md).
 
 ![System Settings](Document/Image/web_4.png)
 

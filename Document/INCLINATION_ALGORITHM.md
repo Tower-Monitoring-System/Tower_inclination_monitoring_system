@@ -32,7 +32,7 @@ Apps Script gửi `meta.monitoring.measurementPeriods` đã giới hạn theo To
 
 [Danh mục trong mã nguồn](../config/measurement-periods.json) ghi nhận đợt 66 giờ từ workbook gốc. Hồ sơ không có số phiên bản của bản firmware thực nghiệm nên dùng mã `field-build-unversioned`.
 
-Chạy **Calibrate** rồi **Set baseline** trên Node đã lắp cố định. Chọn đúng Tower trong **System Settings → MPU6050 Reference**, nhập Initial X Roll, Initial Y Pitch và Initial Z Structural Tilt, rồi chọn **Save MPU6050 settings**. Nếu có hồ sơ xác nhận, nhập **Baseline set at (UTC+7)**. Nếu để trống, baseline có hiệu lực từ giây kế tiếp theo đồng hồ Apps Script. Ngưỡng mới luôn theo thời điểm lưu ở máy chủ.
+Chạy **Calibrate** rồi **Set baseline** trên Node đã lắp cố định. Chọn đúng Tower trong **System Settings → MPU6050 Reference**, nhập Initial X Roll, Initial Y Pitch và Initial Z Structural Tilt, rồi chọn **Save**. Nếu có hồ sơ xác nhận, nhập **Baseline set at (UTC+7)**. Nếu để trống, baseline có hiệu lực từ giây kế tiếp theo đồng hồ Apps Script. Ngưỡng mới luôn theo thời điểm lưu ở máy chủ.
 
 Cấu hình `SENSOR_NODE_FIRMWARE_FROM:<Tower ID>` một lần khi hồ sơ lắp đặt xác nhận mốc firmware hiện tại. Apps Script lấy mốc này cho quy ước Roll X, Folded Pitch Y và Structural Tilt Z khi Tower chưa có phiên bản danh mục riêng. Kỳ đo bắt đầu từ mốc firmware đã xác minh, độc lập với các lần lưu baseline. Với danh mục có nhiều kỳ, dùng `SENSOR_MEASUREMENT_PERIODS:<Tower ID>` hoặc danh mục đã xác minh dùng chung. Một baseline có thời điểm khai báo phải nằm trong kỳ firmware đang áp dụng, sau baseline đã lưu trước đó và ngoài kỳ thực nghiệm được giữ lại.
 

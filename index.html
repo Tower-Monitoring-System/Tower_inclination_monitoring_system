@@ -11,7 +11,7 @@
   <link rel="stylesheet" href="./css/components.css?v=20260901.2" />
   <link rel="stylesheet" href="./css/dashboard.css?v=20260901.1" />
   <link rel="stylesheet" href="./css/list.css?v=20260824.6" />
-  <link rel="stylesheet" href="./css/alerts.css?v=20261220.12" />
+  <link rel="stylesheet" href="./css/alerts.css?v=20261220.13" />
   <link rel="stylesheet" href="./css/towers.css?v=20261220.3" />
   <link rel="stylesheet" href="./css/settings.css?v=20261220.10" />
 </head>
@@ -518,30 +518,35 @@
               </button>
             </div>
             <div class="alerts-time-filters">
-              <label class="alerts-select-control">
-                <span>Time period</span>
-                <select id="alertsTimePeriod">
-                  <option value="all">All dates</option>
-                  <option value="day">Day</option>
-                  <option value="month">Month</option>
-                  <option value="year">Year</option>
-                  <option value="custom">Custom</option>
-                </select>
+              <div class="alerts-time-heading">
+                <svg aria-hidden="true"><use href="#icon-calendar"></use></svg>
+                <div>
+                  <span id="alertsTimeLabel">Time period</span>
+                  <small id="alertsTimeZone">UTC+7</small>
+                </div>
+              </div>
+              <div class="alerts-period-options" id="alertsTimePeriod" role="group"
+                aria-labelledby="alertsTimeLabel" aria-describedby="alertsTimeZone">
+                <label><input type="radio" name="alerts-time-period" value="all" checked /><span>All dates</span></label>
+                <label><input type="radio" name="alerts-time-period" value="day" /><span>Day</span></label>
+                <label><input type="radio" name="alerts-time-period" value="month" /><span>Month</span></label>
+                <label><input type="radio" name="alerts-time-period" value="year" /><span>Year</span></label>
+                <label><input type="radio" name="alerts-time-period" value="custom" /><span>Custom</span></label>
+              </div>
+              <label class="alerts-time-field" data-alert-time="day" hidden>
+                <span>Date</span><input type="date" id="alertsDay" />
               </label>
-              <label class="alerts-select-control" data-alert-time="day" hidden>
-                <span>Date (UTC+7)</span><input type="date" id="alertsDay" />
+              <label class="alerts-time-field" data-alert-time="month" hidden>
+                <span>Month</span><input type="month" id="alertsMonth" />
               </label>
-              <label class="alerts-select-control" data-alert-time="month" hidden>
-                <span>Month (UTC+7)</span><input type="month" id="alertsMonth" />
+              <label class="alerts-time-field" data-alert-time="year" hidden>
+                <span>Year</span><input type="number" id="alertsYear" min="1900" max="9998" step="1" />
               </label>
-              <label class="alerts-select-control" data-alert-time="year" hidden>
-                <span>Year (UTC+7)</span><input type="number" id="alertsYear" min="1900" max="9998" step="1" />
+              <label class="alerts-time-field" data-alert-time="custom" hidden>
+                <span>From</span><input type="date" id="alertsStart" />
               </label>
-              <label class="alerts-select-control" data-alert-time="custom" hidden>
-                <span>From (UTC+7)</span><input type="date" id="alertsStart" />
-              </label>
-              <label class="alerts-select-control" data-alert-time="custom" hidden>
-                <span>To (UTC+7)</span><input type="date" id="alertsEnd" />
+              <label class="alerts-time-field" data-alert-time="custom" hidden>
+                <span>To</span><input type="date" id="alertsEnd" />
               </label>
               <p id="alertsTimeStatus" role="status" hidden></p>
             </div>
@@ -662,7 +667,7 @@
                   <svg aria-hidden="true"><use href="#icon-refresh"></use></svg><span>Read current values</span>
                 </button>
                 <button class="secondary-button" id="reloadMonitoringSettings" type="button" disabled>Reload settings</button>
-                <button class="primary-button" id="saveMonitoringSettings" type="button" disabled>Save MPU6050 settings</button>
+                <button class="primary-button" id="saveMonitoringSettings" type="button" disabled>Save</button>
                 <p id="settingsCurrentValues" aria-live="polite"></p>
                 <p id="monitoringSettingsStatus" role="status"></p>
               </div>
@@ -764,6 +769,6 @@
     <span id="dashboardToastMessage"></span>
   </div>
 
-  <script type="module" src="./js/app.js?v=20261220.12"></script>
+  <script type="module" src="./js/app.js?v=20261220.13"></script>
 </body>
 </html>

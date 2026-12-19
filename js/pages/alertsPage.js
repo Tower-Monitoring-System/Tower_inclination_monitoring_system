@@ -98,6 +98,7 @@ export class AlertsPage {
       inclinationCount: byId("alertsInclinationCount"),
       typeFilter: byId("alertTypeFilter"),
       period: byId("alertsTimePeriod"),
+      periodOptions: [...this.document.querySelectorAll('input[name="alerts-time-period"]')],
       day: byId("alertsDay"),
       month: byId("alertsMonth"),
       year: byId("alertsYear"),
@@ -329,9 +330,9 @@ export class AlertsPage {
   }
 
   getFilteredAlerts() {
-    const time = Object.fromEntries(["period", "day", "month", "year", "startDate", "endDate"]
+    const time = Object.fromEntries(["day", "month", "year", "startDate", "endDate"]
       .map(key => [key, this.elements[key]?.value]));
-    time.period ||= "all";
+    time.period = this.elements.periodOptions.find(option => option.checked)?.value ?? "all";
     const range = monitoringRange(time);
     const source = this.source;
     const recent = source?.readings ?? [];

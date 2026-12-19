@@ -1,6 +1,6 @@
 import { Dashboard } from "./components/Dashboard.js?v=20261007.1";
 import { DASHBOARD_ACTION } from "./core/constants.js?v=20261220.7";
-import { AlertsPage } from "./pages/alertsPage.js?v=20261220.12";
+import { AlertsPage } from "./pages/alertsPage.js?v=20261220.13";
 import { ListPage } from "./pages/listPage.js?v=20261220.12";
 import { SettingsPage } from "./pages/settingsPage.js?v=20261220.12";
 import { TowersPage } from "./pages/towersPage.js?v=20261220.12";
