@@ -746,6 +746,7 @@ async function assertStableTowerCharts(page) {
     await page.locator('[data-nav-target="System settings"]').first().click();
     const historySelect = page.locator('#baselineHistory');
     const correctedOption = '10/12/2026, 08:20:00';
+    assert.equal(await historySelect.locator('optgroup').count(), 0);
     await historySelect.selectOption({ label: correctedOption });
     const deleteBaseline = page.getByRole('button', { name: 'Delete baseline', exact: true });
     if (screenshots) {

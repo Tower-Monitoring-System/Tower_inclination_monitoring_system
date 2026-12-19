@@ -144,16 +144,8 @@ export class MonitoringSettingsEditor {
     this.correction = null;
     this.historyFields.hidden = !this.canEditBaselineHistory || !Array.isArray(this.settings?.baselineHistory);
     this.historySelect.replaceChildren(new Option("Add a baseline", ""));
-    const firmwareGroups = new Map();
-    this.settings?.baselineHistory?.forEach(({ from, firmware }, index) => {
-      let group = firmwareGroups.get(firmware);
-      if (!group) {
-        group = this.document.createElement("optgroup");
-        group.label = firmware;
-        firmwareGroups.set(firmware, group);
-        this.historySelect.append(group);
-      }
-      group.append(new Option(MONITORING_DATE_TIME.format(from), String(index)));
+    this.settings?.baselineHistory?.forEach(({ from }, index) => {
+      this.historySelect.add(new Option(MONITORING_DATE_TIME.format(from), String(index)));
     });
     this.effectiveTime.value = "";
     this.savedTime.hidden = !Number.isFinite(this.settings?.baselineEffectiveFrom);
