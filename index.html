@@ -13,7 +13,7 @@
   <link rel="stylesheet" href="./css/list.css?v=20260824.6" />
   <link rel="stylesheet" href="./css/alerts.css?v=20260824.3" />
   <link rel="stylesheet" href="./css/towers.css?v=20261220.3" />
-  <link rel="stylesheet" href="./css/settings.css?v=20261220.4" />
+  <link rel="stylesheet" href="./css/settings.css?v=20261220.7" />
 </head>
 <body class="dashboard-loading" data-page="dashboard">
   <a class="skip-link" href="#dashboardContent">Skip to dashboard content</a>
@@ -576,6 +576,50 @@
                 <span>Tower</span>
                 <select id="monitoringTower" disabled><option value="">Select a tower</option></select>
               </label>
+              <details class="settings-section" id="measurementMetadata">
+                <summary>Measurement Metadata</summary>
+                <p>Declare the verified firmware and angle conventions for this tower. Times are in Vietnam (UTC+7).</p>
+                <ul id="measurementPeriodsList" aria-label="Saved measurement periods"></ul>
+                <div class="settings-axis-grid">
+                  <label class="settings-field"><span>Firmware version</span>
+                    <input id="metadataFirmware" type="text" maxlength="80" placeholder="Installed version">
+                  </label>
+                  <label class="settings-field"><span>Effective from</span>
+                    <input id="metadataFrom" type="datetime-local" step="1">
+                  </label>
+                  <label class="settings-field"><span>Effective through (optional)</span>
+                    <input id="metadataThrough" type="datetime-local" step="1">
+                  </label>
+                  <label class="settings-field"><span>X/Y convention</span>
+                    <select id="metadataCoordinates">
+                      <option value="">Select a convention</option>
+                      <option value="roll-folded-pitch">Roll / folded Pitch (Node telemetry)</option>
+                      <option value="roll-principal-pitch">Roll / principal Pitch, ±90°</option>
+                      <option value="unknown">Unverified</option>
+                    </select>
+                  </label>
+                  <label class="settings-field"><span>Z meaning</span>
+                    <select id="metadataZ">
+                      <option value="">Select a meaning</option>
+                      <option value="structural-tilt">Spatial / Structural Tilt</option>
+                      <option value="yaw">Yaw</option>
+                      <option value="unknown">Unverified</option>
+                    </select>
+                  </label>
+                  <label class="settings-field"><span>Dashboard readings</span>
+                    <select id="metadataAggregation">
+                      <option value="raw">Node samples</option>
+                      <option value="three-records">Paper average (up to 3 archived samples)</option>
+                    </select>
+                  </label>
+                </div>
+                <label class="metadata-close-period">
+                  <input id="metadataCloseOpen" type="checkbox"> Close the current open period at the new start time
+                </label>
+                <button id="saveMeasurementMetadata" class="secondary-button" type="button" disabled>Save measurement period</button>
+                <p id="measurementMetadataStatus" role="status"></p>
+              </details>
+
               <section class="settings-section" aria-labelledby="settingsInitialReferenceTitle">
                 <div class="settings-section-heading">
                   <h3 id="settingsInitialReferenceTitle">Initial Reference (°)</h3>
@@ -729,6 +773,6 @@
     <span id="dashboardToastMessage"></span>
   </div>
 
-  <script type="module" src="./js/app.js?v=20261220.6"></script>
+  <script type="module" src="./js/app.js?v=20261220.7"></script>
 </body>
 </html>

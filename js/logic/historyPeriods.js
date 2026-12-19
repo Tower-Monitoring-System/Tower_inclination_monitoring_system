@@ -1,5 +1,5 @@
-import { MonitoringSettings } from "./monitoringSettings.js?v=20261220.6";
-import { GravityTilt } from "./gravityTilt.js?v=20261220.6";
+import { MonitoringSettings } from "./monitoringSettings.js?v=20261220.7";
+import { GravityTilt } from "./gravityTilt.js?v=20261220.7";
 
 export const MeasurementPeriods = (() => {
   const maximumGapMs = 90 * 60 * 1000;
@@ -73,6 +73,10 @@ export const MeasurementPeriods = (() => {
     if (period) return JSON.stringify([period.firmware, period.coordinateConvention, period.effectiveFrom]);
     // A settings revision cannot cross even a finished firmware or calibration period.
     return "unprofiled:" + lastPeriodEnd(periods, towerId, timestamp);
+  }
+
+  function hasOverlappingPeriods(periods, towerId, timestamp) {
+    return periodAt(periods, towerId, timestamp) === ambiguous;
   }
 
   function lastPeriodEnd(periods, towerId, timestamp) {
@@ -149,7 +153,7 @@ export const MeasurementPeriods = (() => {
     return periods?.filter(period => canReplay(period, now)).length ?? 0;
   }
 
-  function projectHistoricalReadings(readings, periods, now, defaultTowerId) {
+  function projectHistoricalReadings(readings, periods, now, defaultTowerId, revisions) {
     if (!archiveRevision(periods, now)) return readings;
     const windows = new Map();
     return readings.map(reading => {
@@ -160,10 +164,13 @@ export const MeasurementPeriods = (() => {
         windows.delete(towerId);
         return reading;
       }
+      const reference = revisions?.length
+        ? MonitoringSettings.at(revisions, reading.timestamp, referenceScope(periods, towerId, reading.timestamp)).reference
+        : null;
       let state = windows.get(towerId);
-      if (state?.period !== period || reading.timestamp - state.window.at(-1).timestamp > maximumGapMs ||
+      if (state?.period !== period || state.reference !== reference || reading.timestamp - state.window.at(-1).timestamp > maximumGapMs ||
           reading.timestamp < state.window.at(-1).timestamp) {
-        state = { period, window: [] };
+        state = { period, reference, window: [] };
         windows.set(towerId, state);
       }
       const { window } = state;
@@ -177,5 +184,5 @@ export const MeasurementPeriods = (() => {
     });
   }
 
-  return Object.freeze({ normalize, evaluate, referenceScope, selectedSettings, archiveRevision, projectHistoricalReadings });
+  return Object.freeze({ normalize, evaluate, referenceScope, hasOverlappingPeriods, selectedSettings, archiveRevision, projectHistoricalReadings });
 })();

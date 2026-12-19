@@ -1,9 +1,9 @@
-import { MeasurementPeriods } from "../logic/historyPeriods.js?v=20261220.6";
-import { MonitoringSettings } from "../logic/monitoringSettings.js?v=20261220.6";
-import { GravityTilt } from "../logic/gravityTilt.js?v=20261220.6";
-import { SENSOR_DATA_CONFIG } from "../core/config.js?v=20261220.6";
+import { MeasurementPeriods } from "../logic/historyPeriods.js?v=20261220.7";
+import { MonitoringSettings } from "../logic/monitoringSettings.js?v=20261220.7";
+import { GravityTilt } from "../logic/gravityTilt.js?v=20261220.7";
+import { SENSOR_DATA_CONFIG } from "../core/config.js?v=20261220.7";
 import { SUPABASE_CONFIG } from "../core/supabaseConfig.js";
-import { normalizeSensorListPayload } from "../logic/sensorDataProcessor.js?v=20261220.6";
+import { normalizeSensorListPayload } from "../logic/sensorDataProcessor.js?v=20261220.7";
 import { getSupabaseClient } from "./supabaseClient.js?v=20260901.1";
 
 export class SensorDataRequestError extends Error {
@@ -58,8 +58,10 @@ export class SensorDataService {
           return ["date", "time", "x", "y", "z", "battery"].every(key => reading[key] === next[key]);
         });
         const saved = entry.result?.meta.monitoring;
-        const newer = !result.meta.monitoring?.baselineConfigError &&
-          (saved?.settings?.revision ?? 0) > (result.meta.monitoring?.settings?.revision ?? 0);
+        const incoming = result.meta.monitoring;
+        const newer = !incoming?.baselineConfigError && !incoming?.metadataEditor?.invalid &&
+          ((saved?.settings?.revision ?? 0) > (incoming?.settings?.revision ?? 0) ||
+            (saved?.metadataEditor?.revision ?? 0) > (incoming?.metadataEditor?.revision ?? 0));
         entry.result = Object.freeze({
           ...result,
           readings: same ? previous : result.readings,
@@ -91,7 +93,8 @@ export class SensorDataService {
     const monitoring = await this.performRequest(new AbortController(), { towerId, write: { changes, revision } });
     if (this.destroyed) return monitoring;
     const entry = this.entries.get(towerId);
-    if (entry?.result && (entry.result.meta.monitoring?.settings?.revision ?? 0) <= monitoring.settings.revision) {
+    if (entry?.result && (MonitoringSettings.writeRevision(entry.result.meta.monitoring, changes) ?? 0) <=
+        MonitoringSettings.writeRevision(monitoring, changes)) {
       entry.result = Object.freeze({
         ...entry.result,
         meta: Object.freeze({ ...entry.result.meta, monitoring })
@@ -224,7 +227,7 @@ export class SensorDataService {
       if (options.write) {
         const monitoring = payload?.ok === true && payload.meta?.action === "write-monitoring" && payload.meta.towerId === options.towerId
           ? readMonitoring(payload.meta.monitoring, options.towerId) : null;
-        if (monitoring?.settings?.revision !== options.write.revision + 1) {
+        if (MonitoringSettings.writeRevision(monitoring, options.write.changes) !== options.write.revision + 1) {
           throw new SensorDataRequestError("The server did not confirm the settings update.");
         }
         return monitoring;
@@ -281,11 +284,12 @@ export class SensorDataService {
 
 function readMonitoring(monitoring, towerId) {
   if (!monitoring || typeof monitoring !== "object") return null;
-  const { baseline, inclination, spatialTiltFrom, coordinateFrom, measurementPeriods, settingsRevisions, settings } = monitoring;
+  const { baseline, inclination, spatialTiltFrom, coordinateFrom, measurementPeriods, settingsRevisions, settings, metadataEditor } = monitoring;
   const periods = MeasurementPeriods.normalize(measurementPeriods, towerId);
   const revisions = settingsRevisions === undefined ? [] : MonitoringSettings.revisions(settingsRevisions, towerId);
   const baselineConfigError = monitoring.baselineConfigError === true || revisions === null;
   const editor = baselineConfigError ? null : MonitoringSettings.editor(settings);
+  const metadata = MonitoringSettings.metadataEditor(metadataEditor);
   const limits = MonitoringSettings.inclination(inclination);
   return Object.freeze({
     towerId,
@@ -301,6 +305,7 @@ function readMonitoring(monitoring, towerId) {
     ...(periods.length ? { measurementPeriods: periods } : {}),
     ...(baselineConfigError ? { baselineConfigError: true } : {}),
     ...(!baselineConfigError && revisions?.length ? { settingsRevisions: revisions } : {}),
-    ...(editor ? { settings: editor } : {})
+    ...(editor ? { settings: editor } : {}),
+    ...(metadata ? { metadataEditor: metadata } : {})
   });
 }

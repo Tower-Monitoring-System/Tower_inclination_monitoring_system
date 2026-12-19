@@ -1,9 +1,9 @@
-import { createAlertConfiguration } from "../core/settingsDefaults.js?v=20261220.6";
-import { TowerTrendChart } from "../components/TowerTrendChart.js?v=20261220.6";
-import { TowerVectorChart } from "../components/TowerVectorChart.js?v=20261220.6";
-import { GravityTilt } from "../logic/gravityTilt.js?v=20261220.6";
-import { MeasurementPeriods } from "../logic/historyPeriods.js?v=20261220.6";
-import { TOWERS_CONFIG } from "../core/config.js?v=20261220.6";
+import { createAlertConfiguration } from "../core/settingsDefaults.js?v=20261220.7";
+import { TowerTrendChart } from "../components/TowerTrendChart.js?v=20261220.7";
+import { TowerVectorChart } from "../components/TowerVectorChart.js?v=20261220.7";
+import { GravityTilt } from "../logic/gravityTilt.js?v=20261220.7";
+import { MeasurementPeriods } from "../logic/historyPeriods.js?v=20261220.7";
+import { TOWERS_CONFIG } from "../core/config.js?v=20261220.7";
 import {
   createTowerViewModel,
   latestFreshTowerReading,
@@ -11,7 +11,7 @@ import {
   mergeTowerReadings,
   normalizeTowerReading,
   shiftLocalDate
-} from "../logic/towerMonitoringProcessor.js?v=20261220.6";
+} from "../logic/towerMonitoringProcessor.js?v=20261220.7";
 
 const STATUS_LABELS = Object.freeze({
   normal: "Stable",
@@ -580,11 +580,12 @@ export class TowersPage {
     this.elements.vectorResultant.textContent = formatAngle(viewModel?.relativeTiltDegrees);
     this.elements.direction.textContent = viewModel?.direction || "No direction";
     this.elements.angle.textContent = formatAngle(viewModel?.relativeTiltDegrees);
-    const showAbsolute = !Number.isFinite(viewModel?.structuralTiltDegrees) && Number.isFinite(viewModel?.absoluteTiltDegrees);
+    const showAbsolute = Number.isFinite(viewModel?.absoluteTiltDegrees);
     this.elements.absoluteTilt.hidden = !showAbsolute;
     this.elements.absoluteTilt.textContent = showAbsolute ? `Absolute ${formatAngle(viewModel.absoluteTiltDegrees)}` : "";
-    const usesAverage = Boolean(latest?.averageSampleCount);
-    const windowLabel = usesAverage ? " · 3-sample window" : "";
+    const count = latest?.averageSampleCount;
+    const usesAverage = Boolean(count);
+    const windowLabel = usesAverage ? ` · 3-sample window (${count}/3)` : " · Node sample";
     this.elements.lastReading.textContent = latest
       ? `Latest sample ${READING_TIME.format(latest.timestamp)}${windowLabel}`
       : "No valid reading in this period";

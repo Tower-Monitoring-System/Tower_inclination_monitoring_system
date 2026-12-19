@@ -1,7 +1,82 @@
-import { GravityTilt } from "../logic/gravityTilt.js?v=20261220.6";
-import { MeasurementPeriods } from "../logic/historyPeriods.js?v=20261220.6";
-import { MonitoringSettings } from "../logic/monitoringSettings.js?v=20261220.6";
+import { GravityTilt } from "../logic/gravityTilt.js?v=20261220.7";
+import { MeasurementPeriods } from "../logic/historyPeriods.js?v=20261220.7";
+import { MonitoringSettings } from "../logic/monitoringSettings.js?v=20261220.7";
 import { renderTowerSelect, resolveSelectedTowerId } from "../logic/towerSelection.js";
+
+const periodTime = new Intl.DateTimeFormat("en-GB", {
+  timeZone: "Asia/Ho_Chi_Minh", dateStyle: "short", timeStyle: "medium", hourCycle: "h23"
+});
+
+class MeasurementMetadataEditor {
+  constructor(documentRef, signal, save) {
+    this.document = documentRef;
+    const element = id => documentRef.getElementById(id);
+    this.list = element("measurementPeriodsList");
+    this.status = element("measurementMetadataStatus");
+    this.button = element("saveMeasurementMetadata");
+    this.inputs = {
+      firmware: element("metadataFirmware"),
+      effectiveFrom: element("metadataFrom"),
+      effectiveThrough: element("metadataThrough"),
+      coordinateConvention: element("metadataCoordinates"),
+      zConvention: element("metadataZ"),
+      aggregation: element("metadataAggregation"),
+      closeOpenPeriod: element("metadataCloseOpen")
+    };
+    for (const input of Object.values(this.inputs)) {
+      input.addEventListener("input", () => {
+        this.status.textContent = "";
+        this.draftRevision ??= this.editor?.revision;
+      }, { signal });
+    }
+    this.button.addEventListener("click", save, { signal });
+  }
+
+  clear() {
+    this.status.textContent = "";
+    this.draftRevision = null;
+    for (const [field, input] of Object.entries(this.inputs)) {
+      if (field === "closeOpenPeriod") input.checked = false;
+      else input.value = field === "aggregation" ? "raw" : "";
+    }
+  }
+
+  load(monitoring) {
+    this.editor = monitoring?.metadataEditor;
+    this.periods = this.editor?.invalid ? [] : monitoring?.measurementPeriods ?? [];
+    const entries = [...this.periods].sort((a, b) => b.effectiveFrom - a.effectiveFrom).map(period => {
+      const row = this.document.createElement("li");
+      const end = period.effectiveThrough === null ? "open" : periodTime.format(period.effectiveThrough);
+      const coordinate = [...this.inputs.coordinateConvention.options].find(option => option.value === period.coordinateConvention);
+      const z = [...this.inputs.zConvention.options].find(option => option.value === period.zConvention);
+      row.textContent = `${periodTime.format(period.effectiveFrom)} → ${end} · ${period.firmware} · ${coordinate?.textContent} · Z: ${z?.textContent}${period.aggregation === "three-records" ? " · Paper average" : ""}`;
+      return row;
+    });
+    this.list.replaceChildren(...entries);
+    if (!entries.length) {
+      const row = this.document.createElement("li");
+      row.textContent = this.editor?.invalid ? "Metadata is damaged. Restore the verified catalog." : "No measurement periods declared.";
+      this.list.append(row);
+    }
+  }
+
+  controls(busy) {
+    const disabled = busy || !this.editor?.writeEnabled;
+    for (const input of Object.values(this.inputs)) input.disabled = disabled;
+    this.inputs.closeOpenPeriod.disabled = disabled || !this.periods?.some(period => period.effectiveThrough === null);
+    this.button.disabled = disabled;
+  }
+
+  draft() {
+    const { firmware, coordinateConvention, zConvention, aggregation, effectiveFrom, effectiveThrough, closeOpenPeriod } = this.inputs;
+    const timestamp = input => input.value ? Date.parse(input.value + "+07:00") : null;
+    return MonitoringSettings.periodChange({
+      firmware: firmware.value, coordinateConvention: coordinateConvention.value, zConvention: zConvention.value,
+      aggregation: aggregation.value, effectiveFrom: timestamp(effectiveFrom), effectiveThrough: timestamp(effectiveThrough),
+      closeOpenPeriod: !closeOpenPeriod.disabled && closeOpenPeriod.checked
+    });
+  }
+}
 
 export class MonitoringSettingsEditor {
   constructor(service, documentRef, signal, onTowerChange) {
@@ -16,6 +91,7 @@ export class MonitoringSettingsEditor {
     this.busy = false;
     this.dirty = false;
     this.onTowerChange = onTowerChange;
+    this.metadata = new MeasurementMetadataEditor(documentRef, signal, () => void this.saveMetadata());
     this.towerSelect.addEventListener("change", () => this.select(this.towerSelect.value), { signal });
     this.fields.forEach(field => field.addEventListener("input", () => {
       this.dirty = Boolean(this.edits());
@@ -51,6 +127,7 @@ export class MonitoringSettingsEditor {
     if (towerId !== this.towerId) this.onTowerChange();
     this.towerId = towerId;
     this.dirty = false;
+    this.metadata.clear();
     this.loadSnapshot(null);
     this.status.textContent = towerId ? "Loading settings…" : "Select a tower to configure its reference.";
     if (!towerId) return;
@@ -66,13 +143,15 @@ export class MonitoringSettingsEditor {
 
   loadSnapshot(monitoring) {
     this.settings = monitoring?.settings ?? null;
+    this.metadata.load(monitoring);
     for (const field of this.fields) {
       const [group, axis] = field.dataset.monitoringValue.split(".");
       field.value = (this.settings ?? monitoring)?.[group]?.[axis] ?? "";
     }
     this.status.textContent = monitoring?.baselineConfigError
       ? "Baseline configuration error. Restore the verified settings backup in Apps Script."
-      : this.settings?.writeEnabled ? "" : "Settings editing is unavailable on the server.";
+      : this.settings?.writeEnabled ? (this.settings.baselineBlocker ?? "")
+        : "Editing is unavailable. Ask an administrator to check the monitoring write service, then reload settings.";
     this.updateControls();
   }
 
@@ -90,6 +169,7 @@ export class MonitoringSettingsEditor {
   }
 
   updateControls() {
+    this.metadata.controls(this.busy);
     this.fields.forEach(field => { field.disabled = this.busy || !this.settings?.writeEnabled; });
     this.saveButton.disabled = this.busy || !this.settings?.writeEnabled || !this.dirty;
     this.reloadButton.disabled = this.busy || !this.towerId;
@@ -103,6 +183,7 @@ export class MonitoringSettingsEditor {
     try {
       const data = await this.service.fetchReadings({ towerId: this.towerId, force: true });
       this.dirty = false;
+      this.metadata.clear();
       this.loadSnapshot(data.meta.monitoring);
     } catch (error) {
       this.status.textContent = error.message;
@@ -118,10 +199,19 @@ export class MonitoringSettingsEditor {
     const edits = this.edits();
     const changes = MonitoringSettings.changes(edits);
     if (!changes) {
-      this.status.textContent = "Enter X and Y together in the valid range. Z may be blank. Critical must exceed Warning.";
+      if (edits?.baseline && !MonitoringSettings.baseline(edits.baseline)) {
+        this.status.textContent = "Enter both Initial X and Initial Y from −180° to 180°. Leave Initial Z blank or enter 0° to 180°.";
+      } else {
+        this.status.textContent = "Check the warning limits. Relative Critical must exceed Relative Warning.";
+      }
       return;
     }
 
+    if (changes.baseline && this.settings.baselineBlocker) {
+      this.status.textContent = this.settings.baselineBlocker;
+      this.document.getElementById("measurementMetadata").open = true;
+      return;
+    }
     this.busy = true;
     this.status.textContent = "Saving settings…";
     this.updateControls();
@@ -132,6 +222,39 @@ export class MonitoringSettingsEditor {
       this.status.textContent = "Settings saved for " + this.towerId + ". They apply from the next second.";
     } catch (error) {
       this.status.textContent = error.message;
+      if (error.code === "BASELINE_COORDINATE_REQUIRED") this.document.getElementById("measurementMetadata").open = true;
+    } finally {
+      this.busy = false;
+      if (this.active && !this.unsubscribe) this.updateTowers(this.towers);
+      this.updateControls();
+    }
+  }
+
+  async saveMetadata() {
+    if (this.busy || !this.metadata.editor?.writeEnabled) return;
+    const period = this.metadata.draft();
+    if (!period) {
+      this.metadata.status.textContent = "Enter firmware, start time, X/Y convention and Z meaning. Paper average requires verified X/Y and an end time.";
+      return;
+    }
+    this.busy = true;
+    this.metadata.status.textContent = "Saving measurement period…";
+    this.updateControls();
+    try {
+      const revision = this.metadata.draftRevision ?? this.metadata.editor.revision;
+      const monitoring = await this.service.saveMonitoringSettings(this.towerId, { period }, revision);
+      this.metadata.clear();
+      if (this.dirty) {
+        // Leave angles already entered in the form for the operator to review.
+        this.settings = monitoring.settings;
+        this.status.textContent = this.settings?.baselineBlocker ?? "Review X/Y and save the baseline for the active period.";
+        this.metadata.load(monitoring);
+      } else {
+        this.loadSnapshot(monitoring);
+      }
+      this.metadata.status.textContent = "Measurement period saved.";
+    } catch (error) {
+      this.metadata.status.textContent = error.message;
     } finally {
       this.busy = false;
       if (this.active && !this.unsubscribe) this.updateTowers(this.towers);

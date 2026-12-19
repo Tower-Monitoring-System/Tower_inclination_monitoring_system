@@ -52,6 +52,7 @@ const initialRows = [
     appsScript + '\nJSON.stringify(getMeasurementPeriods_({ getProperty: () => null }, "TWR-01"));'
   ));
   monitoring.settings = { revision: 0, writeEnabled: true, baseline: monitoring.baseline, inclination: monitoring.inclination };
+  monitoring.metadataEditor = { revision: 0, writeEnabled: true };
   let browser;
   let page;
   const consoleErrors = [];
@@ -89,7 +90,19 @@ const initialRows = [
           headers: { 'Access-Control-Allow-Origin': '*', 'Access-Control-Allow-Headers': '*', 'Access-Control-Allow-Methods': 'POST, OPTIONS' } });
         const request = route.request().postDataJSON();
         const { towerId } = request;
-        const otherMonitoring = { coordinateFrom: monitoring.coordinateFrom, settings: { revision: 0, writeEnabled: true, baseline: null, inclination: monitoring.inclination } };
+        const otherMonitoring = { coordinateFrom: monitoring.coordinateFrom, spatialTiltFrom: monitoring.spatialTiltFrom,
+          settings: { revision: 0, writeEnabled: true, baseline: null, inclination: monitoring.inclination,
+            baselineBlocker: 'No verified X/Y convention is active. Add a verified measurement period.' } };
+        if (request.action === 'write-monitoring' && request.changes.period) {
+          assert.equal(request.revision, 0);
+          assert.equal(towerId, 'TWR-01');
+          assert.equal(request.changes.period.firmware, 'browser-verified');
+          assert.equal(request.changes.period.zConvention, 'yaw');
+          monitoring.metadataEditor.revision = 1;
+          monitoring.measurementPeriods.push({ ...request.changes.period, towerId, baseline: null });
+          return route.fulfill({ contentType: 'application/json', headers: { 'Access-Control-Allow-Origin': '*' },
+            body: JSON.stringify({ ok: true, meta: { action: request.action, towerId, monitoring } }) });
+        }
         if (request.action === 'write-monitoring') {
           assert.equal(towerId, 'TWR-01');
           assert.equal(request.revision, 0);
@@ -101,7 +114,7 @@ const initialRows = [
         }
         calls.push(towerId);
         if (calls.length === 1) await initialGate;
-        const data = towerId === 'TWR-02' ? [{ Date: '2026-10-07', Time: '10:08:30', X: -3, Y: 4, Z: null, Battery: 12.5 }] : rows;
+        const data = towerId === 'TWR-02' ? [{ Date: '2026-10-07', Time: '10:08:30', X: -3, Y: 4, Z: 5, Battery: 12.5 }] : rows;
         return route.fulfill({ status: fail ? 502 : 200, contentType: 'application/json', headers: { 'Access-Control-Allow-Origin': '*' },
           body: JSON.stringify(fail ? { ok: false, error: 'Sensor data source is unavailable.' }
             : { ok: true, data, meta: { towerId, monitoring: towerId === "TWR-01" ? monitoring : otherMonitoring, generatedAt: new Date().toISOString() } }) });
@@ -154,7 +167,9 @@ const initialRows = [
     await page.locator('#towerSelect').selectOption('TWR-02');
     await page.waitForFunction(() => document.querySelector('#towerCurrentBattery')?.textContent === '12.50 V');
     assert.equal(await page.locator('#towerCurrentX').textContent(), '-3.00°');
-    assert.equal(await page.locator('#towerCurrentZ').textContent(), '—');
+    assert.equal(await page.locator('#towerCurrentZ').textContent(), '5.00°');
+    assert.match(await page.locator('#towerAbsoluteTilt').textContent(), /Absolute 5.00°/);
+    assert.ok(await page.locator('#towerAbsoluteTilt').isVisible());
     assert.equal(await page.locator('#towerResultant').textContent(), '—');
     await page.waitForFunction(() => window.orientationLabels.some(label => label.startsWith('From +Z ')));
     assert.ok(!await page.evaluate(() => window.orientationLabels.includes('Initial reference')));
@@ -174,6 +189,15 @@ const initialRows = [
       await page.screenshot({ path: path.join(screenshots, 'tower-dashboard-desktop.png'), fullPage: true, animations: 'disabled' });
     }
     await page.locator('[data-nav-target="System settings"]').first().click();
+    await page.locator('#measurementMetadata summary').click();
+    await page.locator('#metadataFirmware').fill('browser-verified');
+    await page.locator('#metadataFrom').fill('2026-10-08T10:00');
+    await page.locator('#metadataCoordinates').selectOption('roll-folded-pitch');
+    await page.locator('#metadataZ').selectOption('yaw');
+    await page.locator('#saveMeasurementMetadata').click();
+    await page.waitForFunction(() => document.querySelector('#measurementMetadataStatus').textContent.includes('Measurement period saved'));
+    assert.match(await page.locator('#measurementPeriodsList').textContent(), /browser-verified/);
+    await page.locator('#measurementMetadata summary').click();
     const xReference = page.locator('[data-monitoring-value="baseline.x"]');
     const yReference = page.locator('[data-monitoring-value="baseline.y"]');
     const zReference = page.locator('[data-monitoring-value="baseline.z"]');
@@ -185,12 +209,16 @@ const initialRows = [
     await zReference.fill('0.16');
     await relativeWarning.fill('0.80');
     await page.locator('#saveMonitoringSettings').click();
-    await page.waitForFunction(() => document.querySelector('#monitoringSettingsStatus').textContent.includes('Critical must exceed Warning'));
+    await page.waitForFunction(() => document.querySelector('#monitoringSettingsStatus').textContent.includes('Relative Critical must exceed Relative Warning'));
     await relativeWarning.fill('0.35');
     await page.locator('#saveMonitoringSettings').click();
     await page.waitForFunction(() => document.querySelector('#monitoringSettingsStatus').textContent.includes('Settings saved for TWR-01'));
     await page.locator('#monitoringTower').selectOption('TWR-02');
-    await page.waitForFunction(() => document.querySelector('[data-monitoring-value="baseline.x"]').value === '');
+    await page.waitForFunction(() => document.querySelector('#monitoringSettingsStatus').textContent.includes('No verified X/Y convention'));
+    await xReference.fill('0.1');
+    await yReference.fill('0.2');
+    await page.locator('#saveMonitoringSettings').click();
+    assert.ok(await page.locator('#measurementMetadata').evaluate(element => element.open));
     await page.locator('#monitoringTower').selectOption('TWR-01');
     await page.waitForFunction(() => document.querySelector('[data-monitoring-value="baseline.x"]').value === '0.08');
     if (screenshots) {

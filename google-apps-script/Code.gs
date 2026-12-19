@@ -231,6 +231,10 @@ const MeasurementPeriods = (() => {
     return "unprofiled:" + lastPeriodEnd(periods, towerId, timestamp);
   }
 
+  function hasOverlappingPeriods(periods, towerId, timestamp) {
+    return periodAt(periods, towerId, timestamp) === ambiguous;
+  }
+
   function lastPeriodEnd(periods, towerId, timestamp) {
     return (periods ?? []).reduce((latest, entry) =>
       entry.towerId === towerId && entry.effectiveThrough !== null && entry.effectiveThrough < timestamp
@@ -305,7 +309,7 @@ const MeasurementPeriods = (() => {
     return periods?.filter(period => canReplay(period, now)).length ?? 0;
   }
 
-  function projectHistoricalReadings(readings, periods, now, defaultTowerId) {
+  function projectHistoricalReadings(readings, periods, now, defaultTowerId, revisions) {
     if (!archiveRevision(periods, now)) return readings;
     const windows = new Map();
     return readings.map(reading => {
@@ -316,10 +320,13 @@ const MeasurementPeriods = (() => {
         windows.delete(towerId);
         return reading;
       }
+      const reference = revisions?.length
+        ? MonitoringSettings.at(revisions, reading.timestamp, referenceScope(periods, towerId, reading.timestamp)).reference
+        : null;
       let state = windows.get(towerId);
-      if (state?.period !== period || reading.timestamp - state.window.at(-1).timestamp > maximumGapMs ||
+      if (state?.period !== period || state.reference !== reference || reading.timestamp - state.window.at(-1).timestamp > maximumGapMs ||
           reading.timestamp < state.window.at(-1).timestamp) {
-        state = { period, window: [] };
+        state = { period, reference, window: [] };
         windows.set(towerId, state);
       }
       const { window } = state;
@@ -333,7 +340,7 @@ const MeasurementPeriods = (() => {
     });
   }
 
-  return Object.freeze({ normalize, evaluate, referenceScope, selectedSettings, archiveRevision, projectHistoricalReadings });
+  return Object.freeze({ normalize, evaluate, referenceScope, hasOverlappingPeriods, selectedSettings, archiveRevision, projectHistoricalReadings });
 })();
 // END GENERATED MEASUREMENT METADATA
 
@@ -450,13 +457,47 @@ const MonitoringSettings = (() => {
     return { reference, limits };
   }
 
+
+  function periodChange(input) {
+    const firmware = typeof input?.firmware === "string" ? input.firmware.trim() : "";
+    const { coordinateConvention, zConvention, aggregation, effectiveFrom, effectiveThrough, closeOpenPeriod } = input ?? {};
+    if (!firmware || firmware.length > 80 || /[\u0000-\u001f\u007f]/.test(firmware) ||
+        !["roll-folded-pitch", "roll-principal-pitch", "unknown"].includes(coordinateConvention) ||
+        !["structural-tilt", "yaw", "unknown"].includes(zConvention) ||
+        !["raw", "three-records"].includes(aggregation) ||
+        !Number.isSafeInteger(effectiveFrom) || effectiveFrom < 0 || effectiveFrom % 1000 !== 0 ||
+        !(effectiveThrough === null || (Number.isSafeInteger(effectiveThrough) &&
+          effectiveThrough >= effectiveFrom && effectiveThrough % 1000 === 0)) ||
+        (aggregation === "three-records" && (effectiveThrough === null || coordinateConvention === "unknown")) ||
+        typeof closeOpenPeriod !== "boolean") return null;
+    return { firmware, coordinateConvention, zConvention, aggregation, effectiveFrom, effectiveThrough, closeOpenPeriod };
+  }
+
+  function writeChanges(input) {
+    if (!input || !Object.hasOwn(input, "period")) return changes(input);
+    if (Object.hasOwn(input, "baseline") || Object.hasOwn(input, "inclination")) return null;
+    const period = periodChange(input.period);
+    return period ? { period } : null;
+  }
+
+  function metadataEditor(value) {
+    if (!Number.isSafeInteger(value?.revision) || value.revision < 0 || typeof value.writeEnabled !== "boolean") return null;
+    return { revision: value.revision, writeEnabled: value.writeEnabled, invalid: value.invalid === true };
+  }
+
+  function writeRevision(monitoring, edits) {
+    return edits?.period ? monitoring?.metadataEditor?.revision : monitoring?.settings?.revision;
+  }
+
   function editor(value) {
     if (!Number.isSafeInteger(value?.revision) || value.revision < 0 || typeof value.writeEnabled !== "boolean") return null;
     return { revision: value.revision, writeEnabled: value.writeEnabled,
-      baseline: baseline(value.baseline), inclination: inclination(value.inclination) };
+      baseline: baseline(value.baseline), inclination: inclination(value.inclination),
+      ...(typeof value.baselineBlocker === "string" && value.baselineBlocker.length <= 220
+        ? { baselineBlocker: value.baselineBlocker } : {}) };
   }
 
-  return Object.freeze({ baseline, inclination, changes, revisions, at, editor });
+  return Object.freeze({ baseline, inclination, changes, revisions, at, editor, periodChange, writeChanges, metadataEditor, writeRevision });
 })();
 // END GENERATED MONITORING SETTINGS
 
@@ -2072,29 +2113,88 @@ function loadLatestSheetAlertReadings_(config) {
   return { latestReading: latestReading, validRows: validRows, rejectedRows: rejectedRows };
 }
 
-function getMeasurementPeriods_(source, towerId) {
-  var saved = source.getProperty(SENSOR_MEASUREMENT_PERIODS_PROPERTY);
+function measurementCatalogKey_(towerId) {
+  return SENSOR_MEASUREMENT_PERIODS_PROPERTY + ":" + towerId;
+}
+
+function readMeasurementCatalog_(source, towerId) {
   try {
-    // A supplied catalog replaces the checked-in records, so periods cannot overlap across sources.
-    var records = saved === null ? DEFAULT_MEASUREMENT_PERIODS : JSON.parse(saved);
-    if (!Array.isArray(records) || records.some(record => typeof record?.towerId !== "string" || !record.towerId.trim())) {
-      throw new TypeError("Expected an array of measurement periods with tower IDs");
+    var stored = source.getProperty(measurementCatalogKey_(towerId));
+    var records;
+    var revision = 0;
+    if (stored !== null) {
+      var catalog = JSON.parse(stored);
+      if (!Number.isSafeInteger(catalog?.revision) || catalog.revision < 1 ||
+          !Array.isArray(catalog.periods)) throw new TypeError("Invalid saved tower catalog");
+      revision = catalog.revision;
+      records = catalog.periods;
+    } else {
+      var saved = source.getProperty(SENSOR_MEASUREMENT_PERIODS_PROPERTY);
+      // Keep seed and legacy records until the first successful save for this tower.
+      var shared = saved === null ? DEFAULT_MEASUREMENT_PERIODS : JSON.parse(saved);
+      if (!Array.isArray(shared) || shared.some(record => typeof record?.towerId !== "string" || !record.towerId.trim())) {
+        throw new TypeError("Expected an array of measurement periods with tower IDs");
+      }
+      records = shared.filter(record => record.towerId === towerId).map(record => ({
+        ...record,
+        effectiveFrom: parseMonitoringTimestamp_(record.effectiveFrom) ?? undefined,
+        effectiveThrough: record.effectiveThrough === null ? null : parseMonitoringTimestamp_(record.effectiveThrough) ?? undefined
+      }));
     }
-    var selected = records.filter(record => record.towerId === towerId);
-    var periods = MeasurementPeriods.normalize(selected.map(record => ({
-      ...record,
-      effectiveFrom: parseMonitoringTimestamp_(record.effectiveFrom) ?? undefined,
-      effectiveThrough: record.effectiveThrough === null ? null :
-        parseMonitoringTimestamp_(record.effectiveThrough) ?? undefined
-    })), towerId);
-    if (periods.length !== selected.length) throw new TypeError("Invalid period metadata for " + towerId);
-    return periods;
+    var periods = MeasurementPeriods.normalize(records, towerId);
+    if (periods.length !== records.length) throw new TypeError("Invalid period metadata for " + towerId);
+    return { revision: revision, periods: periods, invalid: false };
   } catch (error) {
     console.warn("[MONITORING][PERIODS] " + error.message);
-    // Preserve raw rows, but block inferred orientation even when legacy fallbacks exist.
-    return [{ towerId: towerId, firmware: "unverified", effectiveFrom: 0, effectiveThrough: null,
-      coordinateConvention: "unknown", zConvention: "unknown", aggregation: "raw", baseline: null }];
+    // Keep raw rows readable without guessing their coordinate convention.
+    return { revision: 0, invalid: true, periods: [{ towerId: towerId, firmware: "unverified",
+      effectiveFrom: 0, effectiveThrough: null, coordinateConvention: "unknown", zConvention: "unknown",
+      aggregation: "raw", baseline: null }] };
   }
+}
+
+function getMeasurementPeriods_(source, towerId) {
+  return readMeasurementCatalog_(source, towerId).periods;
+}
+
+function writeMeasurementPeriod_(request, properties, source, towerId, change) {
+  var catalog = readMeasurementCatalog_(source, towerId);
+  if (catalog.invalid) {
+    return monitoringWriteError_("SETTINGS_UNAVAILABLE", "Existing metadata is damaged. Restore the verified catalog, then reload Settings.");
+  }
+  if (request.revision !== catalog.revision) {
+    return monitoringWriteError_("SETTINGS_CONFLICT", "Metadata changed in another session. Reload settings and review the existing periods.");
+  }
+  var revisions = readMonitoringRevisions_(source, towerId);
+  if (revisions === null) {
+    return monitoringWriteError_("SETTINGS_UNAVAILABLE", "Restore the verified baseline history before changing measurement periods.");
+  }
+
+  var from = change.effectiveFrom;
+  var through = change.effectiveThrough ?? Infinity;
+  var periods = catalog.periods;
+  if (change.closeOpenPeriod) {
+    var open = periods.filter(period => period.effectiveThrough === null && period.effectiveFrom < from);
+    // A replacement starts at an explicit handover. Closing an open period may not rewrite its observed past.
+    if (open.length !== 1 || from <= Date.now() ||
+        from - 1000 < open[0].effectiveFrom) {
+      return monitoringWriteError_("INVALID_METADATA", "To close an open period, choose a future start after that period’s start.");
+    }
+    periods = periods.map(period => period === open[0] ? { ...period, effectiveThrough: from - 1000 } : period);
+  }
+  if (periods.some(period => from <= (period.effectiveThrough ?? Infinity) && period.effectiveFrom <= through)) {
+    return monitoringWriteError_("METADATA_OVERLAP", "This range overlaps a saved period. Adjust the dates or close the open period at a future handover.");
+  }
+  var { closeOpenPeriod, ...period } = change;
+  periods = periods.concat({ ...period, towerId: towerId, baseline: null })
+    .sort((first, second) => first.effectiveFrom - second.effectiveFrom);
+  if (revisions.some(item => item.baseline &&
+      MeasurementPeriods.referenceScope(catalog.periods, towerId, item.effectiveFrom) !==
+        MeasurementPeriods.referenceScope(periods, towerId, item.effectiveFrom))) {
+    return monitoringWriteError_("METADATA_BASELINE_CONFLICT", "This period changes the scope of a saved baseline. Use a future handover after the saved reference.");
+  }
+  var serialized = JSON.stringify({ revision: catalog.revision + 1, periods: periods });
+  return saveMonitoringProperty_(properties, towerId, measurementCatalogKey_(towerId), serialized);
 }
 
 function parseMonitoringTimestamp_(value) {
@@ -2127,9 +2227,9 @@ function readMonitoringRevisions_(source, towerId) {
 }
 
 function writeMonitoringSettings_(request, properties, towerId) {
-  var edits = MonitoringSettings.changes(request.changes);
+  var edits = MonitoringSettings.writeChanges(request.changes);
   if (!edits || !Number.isSafeInteger(request.revision) || request.revision < 0) {
-    return monitoringWriteError_("INVALID_SETTINGS", "Enter valid angles and set Critical above Warning.");
+    return monitoringWriteError_("INVALID_SETTINGS", "Check the baseline, thresholds or measurement period fields before saving.");
   }
   var lock = LockService.getScriptLock();
   if (!lock.tryLock(3000)) return monitoringWriteError_("BUSY", "Settings are busy. Try again.");
@@ -2138,6 +2238,7 @@ function writeMonitoringSettings_(request, properties, towerId) {
     if (!safeEqual_(request.writeToken, monitoringWriteSecret_(source))) {
       return monitoringWriteError_("UNAUTHORIZED", "Settings write access is unavailable.");
     }
+    if (edits.period) return writeMeasurementPeriod_(request, properties, source, towerId, edits.period);
     var revisions = readMonitoringRevisions_(source, towerId);
     if (!revisions) return monitoringWriteError_("SETTINGS_UNAVAILABLE", "The saved settings need review in Apps Script.");
     if (request.revision !== revisions.length) {
@@ -2148,31 +2249,52 @@ function writeMonitoringSettings_(request, properties, towerId) {
     // Master timestamps use whole seconds. A saved reference applies starting with the next second.
     var effectiveFrom = Math.max(Math.floor(now / 1000) * 1000 + 1000, revisions.at(-1)?.effectiveFrom ?? 0);
     var monitoring = getInclinationConfig_(source, towerId);
+    var problem = baselineWriteError_(monitoring, towerId, effectiveFrom, edits.baseline);
+    if (edits.baseline && problem) return monitoringWriteError_(problem.code, problem.message);
     var scope = MeasurementPeriods.referenceScope(monitoring.measurementPeriods, towerId, effectiveFrom);
-    var current = MeasurementPeriods.selectedSettings(monitoring, effectiveFrom, towerId);
-    if (edits.baseline && (scope === null ||
-        current.policy.coordinateConvention === "unknown" ||
-        (current.policy.coordinateConvention === "roll-principal-pitch" && Math.abs(edits.baseline.y) > 90))) {
-      return monitoringWriteError_("INVALID_SETTINGS", "Verify this tower’s active coordinate convention before saving its baseline.");
-    }
-
-    var policy = current.policy;
+    var policy = MeasurementPeriods.selectedSettings(monitoring, effectiveFrom, towerId).policy;
     var measurementPeriod = policy.firmware ? { firmware: policy.firmware,
       effectiveFrom: policy.effectiveFrom, effectiveThrough: policy.effectiveThrough } : null;
     revisions.push({ effectiveFrom, ...edits, ...(edits.baseline ? {
       scope: scope, towerId: towerId, coordinateConvention: policy.coordinateConvention, measurementPeriod: measurementPeriod
     } : {}) });
-    var serialized = JSON.stringify(revisions);
-    // Script Properties limit each value to 9 KB. Keep previous references intact when it is full.
-    if (encodeURIComponent(serialized).replace(/%[0-9A-F]{2}/g, "x").length > 9000) {
-      return monitoringWriteError_("SETTINGS_UNAVAILABLE", "This tower’s settings history has reached the Apps Script property limit.");
-    }
-    properties.setProperty(monitoringPropertyKey_(towerId), serialized);
-    return jsonResponse_({ ok: true, meta: { action: "write-monitoring", towerId: towerId,
-      monitoring: getInclinationConfig_(snapshotScriptProperties_(properties), towerId) } });
+    return saveMonitoringProperty_(properties, towerId, monitoringPropertyKey_(towerId), JSON.stringify(revisions));
   } finally {
     lock.releaseLock();
   }
+}
+
+function saveMonitoringProperty_(properties, towerId, key, serialized) {
+  // Keep the verified history intact when a Script Property reaches its 9 KB limit.
+  if (encodeURIComponent(serialized).replace(/%[0-9A-F]{2}/g, "x").length > 9000) {
+    return monitoringWriteError_("SETTINGS_UNAVAILABLE", "This tower’s saved history has reached the Apps Script property limit.");
+  }
+  properties.setProperty(key, serialized);
+  return jsonResponse_({ ok: true, meta: { action: "write-monitoring", towerId: towerId,
+    monitoring: getInclinationConfig_(snapshotScriptProperties_(properties), towerId) } });
+}
+
+function baselineWriteError_(monitoring, towerId, timestamp, baseline) {
+  if (monitoring.metadataEditor?.invalid) {
+    return { code: "SETTINGS_UNAVAILABLE", message: "The metadata catalog is damaged. Restore its verified backup, then reload settings." };
+  }
+  if (MeasurementPeriods.hasOverlappingPeriods(monitoring.measurementPeriods, towerId, timestamp)) {
+    return { code: "BASELINE_COORDINATE_REQUIRED",
+      message: "Two measurement periods cover the current time. Review the date ranges in Measurement Metadata and resolve the overlap before saving X/Y." };
+  }
+  var scope = MeasurementPeriods.referenceScope(monitoring.measurementPeriods, towerId, timestamp);
+  var policy = MeasurementPeriods.selectedSettings(monitoring, timestamp, towerId).policy;
+  if (scope === null || policy.coordinateConvention === "unknown") {
+    return { code: "BASELINE_COORDINATE_REQUIRED",
+      message: "No verified X/Y convention is active. In Measurement Metadata, add a verified period covering the current time and reload settings." };
+  }
+  if (policy.coordinateConvention === "roll-principal-pitch" && Math.abs(baseline?.y ?? 0) > 90) {
+    return { code: "BASELINE_PITCH_RANGE", message: "This period uses principal Pitch. Enter Y between −90° and 90°." };
+  }
+  if (baseline?.z != null && policy.zConvention !== "structural-tilt") {
+    return { code: "BASELINE_Z_CONVENTION", message: "Z is not verified as Structural Tilt. Leave Initial Z blank and save X/Y, or declare verified Z metadata." };
+  }
+  return null;
 }
 
 function monitoringWriteError_(code, message) {
@@ -2208,8 +2330,12 @@ function getInclinationConfig_(source, towerId = TELEMETRY_TOWER_ID) {
     console.warn("[ALERT][CONFIG] " + error.message);
   }
   var result = { baseline: baseline, inclination: inclination };
-  var measurementPeriods = getMeasurementPeriods_(source, towerId);
-  if (measurementPeriods.length) result.measurementPeriods = measurementPeriods;
+  var catalog = readMeasurementCatalog_(source, towerId);
+  if (catalog.periods.length) result.measurementPeriods = catalog.periods;
+  var writeEnabled = Boolean(monitoringWriteSecret_(source));
+  if (writeEnabled || catalog.invalid || catalog.revision > 0) {
+    result.metadataEditor = { revision: catalog.revision, writeEnabled: writeEnabled && !catalog.invalid, invalid: catalog.invalid };
+  }
   if (towerId === TELEMETRY_TOWER_ID) {
     var spatialTiltFrom = parseMonitoringTimestamp_(source.getProperty(SENSOR_SPATIAL_TILT_FROM_PROPERTY));
     var coordinateFrom = parseMonitoringTimestamp_(source.getProperty(SENSOR_COORDINATE_FROM_PROPERTY));
@@ -2219,13 +2345,15 @@ function getInclinationConfig_(source, towerId = TELEMETRY_TOWER_ID) {
   var revisions = readMonitoringRevisions_(source, towerId);
   if (revisions === null) {
     // A corrupt archive must never reactivate the legacy reference.
-    return { ...result, baseline: null, baselineConfigError: true };
+    return { ...result, baseline: null, baselineConfigError: true,
+      ...(result.metadataEditor ? { metadataEditor: { ...result.metadataEditor, writeEnabled: false } } : {}) };
   }
-  var writeEnabled = Boolean(monitoringWriteSecret_(source));
   if (revisions?.length) result.settingsRevisions = revisions;
   if (writeEnabled || revisions?.length) {
     var current = MeasurementPeriods.selectedSettings(result, Date.now() + 1000, towerId);
+    var blocker = baselineWriteError_(result, towerId, Date.now() + 1000);
     result.settings = { writeEnabled: writeEnabled, revision: revisions.length,
+      baselineBlocker: blocker?.message,
       baseline: current.baseline, inclination: current.inclination };
   }
   return result;

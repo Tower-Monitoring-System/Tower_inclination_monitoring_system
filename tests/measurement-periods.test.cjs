@@ -190,3 +190,13 @@ test('a bound historical reference is valid only for its recorded tower, period 
   assert.equal(MeasurementPeriods.evaluate(reading(2), configuration, now, towerId).orientation.relativeTiltDegrees, 0);
   assert.ok(MeasurementPeriods.evaluate(reading(4), configuration, now, towerId).orientation.relativeTiltDegrees > 0);
 });
+
+test("paper averaging restarts across baseline boundaries and preserves raw live samples", async () => {
+  const { MeasurementPeriods } = await getModules();
+  const scope = MeasurementPeriods.referenceScope([period], towerId, start + hour);
+  const revisions = [{ effectiveFrom: start + 2 * hour, baseline: { x: 0, y: 0 }, scope }];
+  const source = [reading(0), reading(1), reading(2), reading(3)];
+  const replay = MeasurementPeriods.projectHistoricalReadings(source, [period], now, towerId, revisions);
+  assert.deepEqual(replay.map(sample => sample.averageSampleCount), [1, 2, 1, 2]);
+  assert.equal(MeasurementPeriods.projectHistoricalReadings(source, [period], start + 4 * hour, towerId, revisions), source);
+});

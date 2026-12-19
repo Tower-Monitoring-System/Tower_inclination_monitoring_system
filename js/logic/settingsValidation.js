@@ -1,4 +1,4 @@
-import { SETTINGS_LIMITS, mergeSystemSettings } from "../core/settingsDefaults.js?v=20261220.6";
+import { SETTINGS_LIMITS, mergeSystemSettings } from "../core/settingsDefaults.js?v=20261220.7";
 
 function validateNumber(errors, path, value, limits, label) {
   const number = typeof value === "number" || (typeof value === "string" && value.trim())

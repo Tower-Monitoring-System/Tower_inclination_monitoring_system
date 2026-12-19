@@ -91,11 +91,45 @@ export const MonitoringSettings = (() => {
     return { reference, limits };
   }
 
+
+  function periodChange(input) {
+    const firmware = typeof input?.firmware === "string" ? input.firmware.trim() : "";
+    const { coordinateConvention, zConvention, aggregation, effectiveFrom, effectiveThrough, closeOpenPeriod } = input ?? {};
+    if (!firmware || firmware.length > 80 || /[\u0000-\u001f\u007f]/.test(firmware) ||
+        !["roll-folded-pitch", "roll-principal-pitch", "unknown"].includes(coordinateConvention) ||
+        !["structural-tilt", "yaw", "unknown"].includes(zConvention) ||
+        !["raw", "three-records"].includes(aggregation) ||
+        !Number.isSafeInteger(effectiveFrom) || effectiveFrom < 0 || effectiveFrom % 1000 !== 0 ||
+        !(effectiveThrough === null || (Number.isSafeInteger(effectiveThrough) &&
+          effectiveThrough >= effectiveFrom && effectiveThrough % 1000 === 0)) ||
+        (aggregation === "three-records" && (effectiveThrough === null || coordinateConvention === "unknown")) ||
+        typeof closeOpenPeriod !== "boolean") return null;
+    return { firmware, coordinateConvention, zConvention, aggregation, effectiveFrom, effectiveThrough, closeOpenPeriod };
+  }
+
+  function writeChanges(input) {
+    if (!input || !Object.hasOwn(input, "period")) return changes(input);
+    if (Object.hasOwn(input, "baseline") || Object.hasOwn(input, "inclination")) return null;
+    const period = periodChange(input.period);
+    return period ? { period } : null;
+  }
+
+  function metadataEditor(value) {
+    if (!Number.isSafeInteger(value?.revision) || value.revision < 0 || typeof value.writeEnabled !== "boolean") return null;
+    return { revision: value.revision, writeEnabled: value.writeEnabled, invalid: value.invalid === true };
+  }
+
+  function writeRevision(monitoring, edits) {
+    return edits?.period ? monitoring?.metadataEditor?.revision : monitoring?.settings?.revision;
+  }
+
   function editor(value) {
     if (!Number.isSafeInteger(value?.revision) || value.revision < 0 || typeof value.writeEnabled !== "boolean") return null;
     return { revision: value.revision, writeEnabled: value.writeEnabled,
-      baseline: baseline(value.baseline), inclination: inclination(value.inclination) };
+      baseline: baseline(value.baseline), inclination: inclination(value.inclination),
+      ...(typeof value.baselineBlocker === "string" && value.baselineBlocker.length <= 220
+        ? { baselineBlocker: value.baselineBlocker } : {}) };
   }
 
-  return Object.freeze({ baseline, inclination, changes, revisions, at, editor });
+  return Object.freeze({ baseline, inclination, changes, revisions, at, editor, periodChange, writeChanges, metadataEditor, writeRevision });
 })();

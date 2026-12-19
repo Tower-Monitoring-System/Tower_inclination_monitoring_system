@@ -191,7 +191,8 @@ test("authorized reference and threshold edits use a revision and take effect on
   const writeToken = "mock-private-write-secret-for-tests-0001";
   Object.assign(h.properties, {
     SENSOR_MONITORING_WRITE_SECRET: writeToken, ALERT_BASELINE_CONFIRMED: "true",
-    ALERT_INITIAL_X: "1", ALERT_INITIAL_Y: "2", ALERT_BASELINE_EFFECTIVE_FROM: "2026-10-01T00:00:00+07:00"
+    ALERT_INITIAL_X: "1", ALERT_INITIAL_Y: "2", ALERT_BASELINE_EFFECTIVE_FROM: "2026-10-01T00:00:00+07:00",
+    SENSOR_SPATIAL_TILT_FROM: "2026-10-01T00:00:00+07:00"
   });
   const patch = { token: 'secret', towerId: "TWR-01", action: "write-monitoring", revision: 0,
     changes: { baseline: { x: 2, y: 2, z: 3 }, inclination: { x: .3, y: .35, relativeWarning: .4, relativeCritical: .6 } } };
@@ -258,4 +259,51 @@ test('corrupt baseline history blocks fallback and can be restored from a verifi
     MeasurementPeriods.evaluate({ x: 2, y: 2, timestamp }, monitoring, captured+7200000, 'TWR-01').orientation?.relativeTiltDegrees))`, h.context));
   assert.deepEqual(measurements, [null, 0, 0]);
   assert.equal(monitoring.baselineConfigError, undefined);
+});
+
+test('measurement metadata is stored for its tower, enables orientation before baseline and rejects overlap', () => {
+  const h = harness([sample(1)], headers, true);
+  const writeToken = 'another-test-monitoring-write-key-0000';
+  h.properties.SENSOR_MONITORING_WRITE_SECRET = writeToken;
+  const now = Date.now();
+  h.context.Date = class FixedDate extends Date {
+    static now() { return now; }
+  };
+  const period = {
+    firmware: "verified-build", coordinateConvention: "roll-principal-pitch", zConvention: "yaw",
+    aggregation: "raw", effectiveFrom: Math.floor(now / 1000) * 1000 - 60000, effectiveThrough: null, closeOpenPeriod: false
+  };
+  const request = { token: 'secret', writeToken, towerId: 'TWR-01', action: 'write-monitoring', revision: 0 };
+  const baseline = { ...request, changes: { baseline: { x: 1, y: 2 } } };
+  assert.equal(h.read(baseline).errorCode, 'BASELINE_COORDINATE_REQUIRED');
+  assert.equal(h.read({ ...request, towerId: 'TWR-25', changes: { period } }).errorCode, 'SHEET_NOT_FOUND');
+  const written = h.read({ ...request, changes: { period } });
+  assert.equal(written.ok, true);
+  assert.equal(written.meta.monitoring.metadataEditor.revision, 1);
+  assert.equal(written.meta.monitoring.measurementPeriods[0].firmware, "field-build-unversioned");
+  assert.equal(written.meta.monitoring.measurementPeriods.at(-1).zConvention, 'yaw');
+  assert.ok(h.properties['SENSOR_MEASUREMENT_PERIODS:TWR-01']);
+  assert.equal(h.properties.SENSOR_MEASUREMENT_PERIODS, undefined);
+  assert.equal(h.read().meta.monitoring.metadataEditor.revision, 1);
+  assert.equal(h.read({ ...request, revision: 1, changes: { period } }).errorCode, 'METADATA_OVERLAP');
+  assert.equal(h.read({ ...request, changes: { period } }).errorCode, 'SETTINGS_CONFLICT');
+
+  const monitoring = written.meta.monitoring;
+  const reading = { x: 2, y: 3, z: 4, timestamp: period.effectiveFrom + 1000 };
+  Object.assign(h.context, { monitoring, reading, now });
+  const tilt = JSON.parse(vm.runInContext(
+    'JSON.stringify(MeasurementPeriods.evaluate(reading, monitoring, now, "TWR-01"))', h.context));
+  assert.ok(tilt.orientation.absoluteTiltDegrees > 0);
+  assert.equal(tilt.orientation.relativeTiltDegrees, null);
+  assert.equal(tilt.structuralTiltDegrees, null);
+  assert.equal(h.read({ ...baseline, changes: { baseline: { x: 1, y: 95 } } }).errorCode, 'BASELINE_PITCH_RANGE');
+  assert.equal(h.read({ ...baseline, changes: { baseline: { x: 1, y: 2, z: 3 } } }).errorCode, 'BASELINE_Z_CONVENTION');
+  assert.equal(h.read(baseline).ok, true);
+  const at = Math.floor(now / 1000) * 1000 + 60000;
+  const replacement = { ...period, firmware: 'new-build', effectiveFrom: at, closeOpenPeriod: true };
+  const handover = h.read({ ...request, revision: 1, changes: { period: replacement } });
+  assert.equal(handover.ok, true);
+  assert.equal(handover.meta.monitoring.measurementPeriods.at(-2).effectiveThrough, at - 1000);
+  assert.equal(handover.meta.monitoring.measurementPeriods.at(-1).effectiveFrom, at);
+  assert.equal(handover.meta.monitoring.settingsRevisions.length, 1);
 });

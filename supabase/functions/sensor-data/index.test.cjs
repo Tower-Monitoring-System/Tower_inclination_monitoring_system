@@ -354,3 +354,31 @@ test('corrupt settings travel as an explicit per-tower error with raw rows', asy
   const other = await (await h.request('TWR-02')).json();
   assert.deepEqual(other.meta.monitoring.baseline, { x: 1, y: 2 });
 });
+
+test('sensor-data forwards a validated metadata write and checks its independent revision', async () => {
+  const h = harness();
+  const towerId = 'TWR-01';
+  h.env.SENSOR_MONITORING_WRITE_SECRET = 'different-server-write-secret-012345';
+  const period = { firmware: 'rev-7', effectiveFrom: 1000, effectiveThrough: null,
+    coordinateConvention: 'roll-folded-pitch', zConvention: 'yaw', aggregation: 'raw', closeOpenPeriod: false };
+  const options = { action: 'write-monitoring', changes: { period }, revision: 0 };
+  assert.equal((await h.request(towerId, 'viewer', undefined, options)).status, 403);
+  assert.equal((await h.request(towerId, 'operator', undefined, { ...options, changes: {
+    period: { ...period, aggregation: 'three-records' } } })).status, 400);
+  h.respond((_url, request) => {
+    const body = JSON.parse(request.body);
+    assert.deepEqual(body, { token: 'secret-one', towerId, ...options, writeToken: h.env.SENSOR_MONITORING_WRITE_SECRET });
+    return new Response(JSON.stringify({ ok: true, meta: { towerId, action: 'write-monitoring',
+      monitoring: { metadataEditor: { revision: 1, writeEnabled: true },
+        settings: { revision: 22, writeEnabled: true, baselineBlocker: 'Verify X/Y.' },
+        measurementPeriods: [{ ...period, towerId, baseline: null }] }
+    } }));
+  });
+  const response = await h.request(towerId, 'operator', undefined, options);
+  assert.equal(response.status, 200);
+  const saved = (await response.json()).meta.monitoring;
+  assert.equal(saved.metadataEditor.revision, 1);
+  assert.equal(saved.settings.revision, 22);
+  assert.equal(saved.settings.baselineBlocker, 'Verify X/Y.');
+  assert.equal(saved.measurementPeriods[0].zConvention, 'yaw');
+});

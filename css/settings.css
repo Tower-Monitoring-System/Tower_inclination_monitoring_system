@@ -388,6 +388,38 @@
   opacity: 0.55;
 }
 
+#measurementMetadata > summary {
+  color: #284263;
+  cursor: pointer;
+  font-size: 0.77rem;
+  font-weight: 800;
+}
+
+#measurementMetadata > p,
+#measurementPeriodsList,
+.metadata-close-period {
+  color: var(--muted);
+  font-size: 0.69rem;
+  line-height: 1.55;
+}
+
+#measurementPeriodsList {
+  margin: 8px 0 14px;
+  padding-left: 18px;
+  overflow-wrap: anywhere;
+}
+
+.metadata-close-period {
+  display: flex;
+  gap: 7px;
+  align-items: baseline;
+  margin: 12px 0;
+}
+
+#measurementMetadataStatus:empty {
+  display: none;
+}
+
 .settings-calibration-actions {
   display: grid;
   grid-template-columns: 1.25fr 0.95fr 0.95fr;

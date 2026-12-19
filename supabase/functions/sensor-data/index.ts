@@ -93,13 +93,47 @@ const MonitoringSettings = (() => {
     return { reference, limits };
   }
 
+
+  function periodChange(input: any) {
+    const firmware = typeof input?.firmware === "string" ? input.firmware.trim() : "";
+    const { coordinateConvention, zConvention, aggregation, effectiveFrom, effectiveThrough, closeOpenPeriod } = input ?? {};
+    if (!firmware || firmware.length > 80 || /[\u0000-\u001f\u007f]/.test(firmware) ||
+        !["roll-folded-pitch", "roll-principal-pitch", "unknown"].includes(coordinateConvention) ||
+        !["structural-tilt", "yaw", "unknown"].includes(zConvention) ||
+        !["raw", "three-records"].includes(aggregation) ||
+        !Number.isSafeInteger(effectiveFrom) || effectiveFrom < 0 || effectiveFrom % 1000 !== 0 ||
+        !(effectiveThrough === null || (Number.isSafeInteger(effectiveThrough) &&
+          effectiveThrough >= effectiveFrom && effectiveThrough % 1000 === 0)) ||
+        (aggregation === "three-records" && (effectiveThrough === null || coordinateConvention === "unknown")) ||
+        typeof closeOpenPeriod !== "boolean") return null;
+    return { firmware, coordinateConvention, zConvention, aggregation, effectiveFrom, effectiveThrough, closeOpenPeriod };
+  }
+
+  function writeChanges(input: any) {
+    if (!input || !Object.hasOwn(input, "period")) return changes(input);
+    if (Object.hasOwn(input, "baseline") || Object.hasOwn(input, "inclination")) return null;
+    const period = periodChange(input.period);
+    return period ? { period } : null;
+  }
+
+  function metadataEditor(value: any) {
+    if (!Number.isSafeInteger(value?.revision) || value.revision < 0 || typeof value.writeEnabled !== "boolean") return null;
+    return { revision: value.revision, writeEnabled: value.writeEnabled, invalid: value.invalid === true };
+  }
+
+  function writeRevision(monitoring: any, edits: any) {
+    return edits?.period ? monitoring?.metadataEditor?.revision : monitoring?.settings?.revision;
+  }
+
   function editor(value: any) {
     if (!Number.isSafeInteger(value?.revision) || value.revision < 0 || typeof value.writeEnabled !== "boolean") return null;
     return { revision: value.revision, writeEnabled: value.writeEnabled,
-      baseline: baseline(value.baseline), inclination: inclination(value.inclination) };
+      baseline: baseline(value.baseline), inclination: inclination(value.inclination),
+      ...(typeof value.baselineBlocker === "string" && value.baselineBlocker.length <= 220
+        ? { baselineBlocker: value.baselineBlocker } : {}) };
   }
 
-  return Object.freeze({ baseline, inclination, changes, revisions, at, editor });
+  return Object.freeze({ baseline, inclination, changes, revisions, at, editor, periodChange, writeChanges, metadataEditor, writeRevision });
 })();
 // END GENERATED MONITORING SETTINGS
 
@@ -386,10 +420,10 @@ Deno.serve(async (request) => {
     if (!writeToken || writeToken.length < 32 || writeToken === sharedSecret) {
       return jsonResponse({ ok: false, error: "Settings editing is not configured." }, 503, corsOrigin);
     }
-    const changes = MonitoringSettings.changes(requestPayload.changes);
+    const changes = MonitoringSettings.writeChanges(requestPayload.changes);
     const revision = requestPayload.revision;
     if (!towerId || !changes || typeof revision !== "number" || !Number.isSafeInteger(revision) || revision < 0) {
-      return jsonResponse({ ok: false, error: "Select a tower and enter valid reference values and thresholds." }, 400, corsOrigin);
+      return jsonResponse({ ok: false, error: "Select a tower and check the reference, thresholds or metadata fields before saving." }, 400, corsOrigin);
     }
     result = await fetchSensorData(appsScriptUrl, sharedSecret, towerId, { changes, revision, writeToken });
     if (result.status === 200) {
@@ -430,13 +464,14 @@ function normalizeMeasurementPeriods(value: unknown, towerId: unknown) {
 
 function normalizeMonitoring(value: unknown, towerId: unknown) {
   if (!value || typeof value !== "object") return null;
-  const { baseline, inclination, spatialTiltFrom, coordinateFrom, measurementPeriods, settingsRevisions, settings, baselineConfigError: upstreamBaselineError } = value as {
+  const { baseline, inclination, spatialTiltFrom, coordinateFrom, measurementPeriods, settingsRevisions, settings, metadataEditor, baselineConfigError: upstreamBaselineError } = value as {
     baseline?: Record<string, unknown> | null;
     inclination?: Record<string, unknown> | null;
     spatialTiltFrom?: unknown;
     coordinateFrom?: unknown;
     measurementPeriods?: unknown;
     settingsRevisions?: unknown;
+    metadataEditor?: unknown;
     baselineConfigError?: unknown;
     settings?: unknown;
   };
@@ -457,6 +492,7 @@ function normalizeMonitoring(value: unknown, towerId: unknown) {
   const revisions = settingsRevisions === undefined ? [] : MonitoringSettings.revisions(settingsRevisions, towerId);
   const baselineConfigError = upstreamBaselineError === true || revisions === null;
   const editor = baselineConfigError ? null : MonitoringSettings.editor(settings);
+  const metadata = MonitoringSettings.metadataEditor(metadataEditor);
   return {
     baseline: baselineConfigError || baselineX === null || baselineY === null ? null : {
       x: baselineX, y: baselineY, ...(z === null ? {} : { z }),
@@ -468,7 +504,8 @@ function normalizeMonitoring(value: unknown, towerId: unknown) {
     ...(periods.length ? { measurementPeriods: periods } : {}),
     ...(baselineConfigError ? { baselineConfigError: true } : {}),
     ...(!baselineConfigError && revisions?.length ? { settingsRevisions: revisions } : {}),
-    ...(editor ? { settings: editor } : {})
+    ...(editor ? { settings: editor } : {}),
+    ...(metadata ? { metadataEditor: metadata } : {})
   };
 }
 
@@ -516,7 +553,7 @@ async function fetchSensorData(appsScriptUrl: string, sharedSecret: string, towe
         ? payload.error
         : "Sensor data source returned an invalid response.";
       const status = errorCode === "SHEET_NOT_FOUND" ? 404
-        : ["INVALID_TOWER_ID", "INVALID_SETTINGS"].includes(errorCode) ? 400
+        : ["INVALID_TOWER_ID", "INVALID_SETTINGS", "BASELINE_COORDINATE_REQUIRED", "BASELINE_PITCH_RANGE", "BASELINE_Z_CONVENTION", "INVALID_METADATA", "METADATA_OVERLAP", "METADATA_BASELINE_CONFLICT"].includes(errorCode) ? 400
         : errorCode === "SETTINGS_CONFLICT" ? 409
         : ["BUSY", "SETTINGS_UNAVAILABLE", "UNAUTHORIZED"].includes(errorCode) && update ? 503 : 502;
       return sensorDataResult({ ok: false, error: upstreamMessage, errorCode }, status);
@@ -524,7 +561,7 @@ async function fetchSensorData(appsScriptUrl: string, sharedSecret: string, towe
     if (update) {
       const monitoring = normalizeMonitoring(payload.meta?.monitoring, payload.meta?.towerId);
       if (payload.meta?.action !== "write-monitoring" || payload.meta.towerId !== towerId ||
-          monitoring?.settings?.revision !== update.revision + 1) {
+          MonitoringSettings.writeRevision(monitoring, update.changes) !== update.revision + 1) {
         return sensorDataResult({ ok: false, error: "Apps Script did not confirm the settings update." }, 502);
       }
       return sensorDataResult({ ok: true, meta: { action: "write-monitoring", towerId, monitoring } }, 200);

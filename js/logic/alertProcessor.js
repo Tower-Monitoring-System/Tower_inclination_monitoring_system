@@ -2,11 +2,11 @@ import {
   ALERT_SEVERITY,
   ALERT_STATUS,
   ALERT_TYPE
-} from "../core/constants.js?v=20261220.6";
-import { createAlertConfiguration } from "../core/settingsDefaults.js?v=20261220.6";
-import { GravityTilt } from "./gravityTilt.js?v=20261220.6";
+} from "../core/constants.js?v=20261220.7";
+import { createAlertConfiguration } from "../core/settingsDefaults.js?v=20261220.7";
+import { GravityTilt } from "./gravityTilt.js?v=20261220.7";
 
-import { MeasurementPeriods } from "./historyPeriods.js?v=20261220.6";
+import { MeasurementPeriods } from "./historyPeriods.js?v=20261220.7";
 
 const VALID_TYPES = new Set(["all", ...Object.values(ALERT_TYPE)]);
 const VALID_SEVERITIES = new Set(["all", ...Object.values(ALERT_SEVERITY)]);
@@ -122,7 +122,7 @@ export function createAlertsFromReadings(readings, options = {}) {
 
   const now = options.now ?? Date.now();
   const chronological = uniqueChronologicalReadings(readings, now);
-  const projected = MeasurementPeriods.projectHistoricalReadings(chronological, configuration.measurementPeriods, now, defaultTowerId);
+  const projected = MeasurementPeriods.projectHistoricalReadings(chronological, configuration.measurementPeriods, now, defaultTowerId, configuration.settingsRevisions);
   projected.forEach((reading) => {
     const towerId = typeof reading.towerId === "string" && reading.towerId.trim()
       ? reading.towerId.trim()

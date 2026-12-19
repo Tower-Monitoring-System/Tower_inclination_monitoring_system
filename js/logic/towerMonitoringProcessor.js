@@ -1,8 +1,8 @@
-import { STATION_STATUS } from "../core/constants.js?v=20261220.6";
-import { createAlertConfiguration } from "../core/settingsDefaults.js?v=20261220.6";
-import { GravityTilt } from "./gravityTilt.js?v=20261220.6";
+import { STATION_STATUS } from "../core/constants.js?v=20261220.7";
+import { createAlertConfiguration } from "../core/settingsDefaults.js?v=20261220.7";
+import { GravityTilt } from "./gravityTilt.js?v=20261220.7";
 
-import { MeasurementPeriods } from "./historyPeriods.js?v=20261220.6";
+import { MeasurementPeriods } from "./historyPeriods.js?v=20261220.7";
 
 const DIRECTION_LABELS = ["+X", "+X / +Y", "+Y", "−X / +Y", "−X", "−X / −Y", "−Y", "+X / −Y"];
 const VIETNAM_TIME = new Intl.DateTimeFormat("en-CA", {
@@ -157,7 +157,7 @@ export function createTowerViewModel(station, readings, options = {}) {
   const safeReadings = Array.isArray(readings) ? readings : [];
   const now = options.now ?? Date.now();
   // Project before selecting dates so a window can include earlier samples in the same period.
-  const displayReadings = MeasurementPeriods.projectHistoricalReadings(safeReadings, configuration.measurementPeriods, now, station.id);
+  const displayReadings = MeasurementPeriods.projectHistoricalReadings(safeReadings, configuration.measurementPeriods, now, station.id, configuration.settingsRevisions);
   const visibleReadings = options.filter ? filterTowerReadings(displayReadings, options.filter) : displayReadings;
   const latest = latestTowerReading(visibleReadings, now, GravityTilt.isPlausibleTimestamp);
   const live = latestFreshTowerReading(safeReadings, now);
