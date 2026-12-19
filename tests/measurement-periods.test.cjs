@@ -200,3 +200,41 @@ test("paper averaging restarts across baseline boundaries and preserves raw live
   assert.deepEqual(replay.map(sample => sample.averageSampleCount), [1, 2, 1, 2]);
   assert.equal(MeasurementPeriods.projectHistoricalReadings(source, [period], start + 4 * hour, towerId, revisions), source);
 });
+
+test("reference read selects the newest complete raw absolute sample in the current firmware scope", async () => {
+  const { latestReferenceSample } = await import("../js/pages/monitoringSettingsEditor.js");
+  const active = { ...period, firmware: "node-current", zConvention: "structural-tilt", aggregation: "raw",
+    effectiveFrom: start + 5 * hour, effectiveThrough: null, baseline: { x: 1, y: 2, z: 3 } };
+  const meta = { towerId, monitoring: { measurementPeriods: [period, active] } };
+  const complete = reading(8, { x: 0, y: -0.7, z: 0.71, relativeTiltDegrees: 1 });
+  const rows = [reading(9.5, { z: null }), reading(11), complete, reading(9, { z: -1 }),
+    reading(4), reading(7), reading(9.25, { x: null })];
+  assert.deepEqual(latestReferenceSample({ readings: rows, meta }, towerId, now),
+    { timestamp: complete.timestamp, x: 0, y: -0.7, z: 0.71 }, "an older in-scope sample remains usable");
+  assert.throws(() => latestReferenceSample({ readings: rows, meta: { ...meta, towerId: "TWR-08" } }, towerId, now),
+    /did not match Tower/);
+  assert.throws(() => latestReferenceSample({ readings: [], meta }, towerId, now), /no sensor readings/);
+  assert.throws(() => latestReferenceSample({ readings: [reading(4)], meta }, towerId, now), /No complete absolute/);
+  for (const zConvention of ["yaw", "unknown"]) {
+    assert.throws(() => latestReferenceSample({ readings: rows,
+      meta: { ...meta, monitoring: { measurementPeriods: [{ ...active, zConvention }] } } }, towerId, now),
+    /no verified absolute Spatial Tilt Z/);
+  }
+  const principal = { ...active, coordinateConvention: "roll-principal-pitch" };
+  assert.deepEqual(latestReferenceSample({ readings: [reading(9, { y: 100 }), complete],
+    meta: { ...meta, monitoring: { measurementPeriods: [principal] } } }, towerId, now),
+    { timestamp: complete.timestamp, x: 0, y: -0.7, z: 0.71 });
+});
+
+test("reference read requires timestamped legacy Z provenance and rejects overlapping measurement periods", async () => {
+  const { latestReferenceSample } = await import("../js/pages/monitoringSettingsEditor.js");
+  const candidate = reading(9, { x: 0, y: 0, z: 0 });
+  const measured = { timestamp: candidate.timestamp, x: 0, y: 0, z: 0 };
+  const select = monitoring => latestReferenceSample({ readings: [candidate], meta: { towerId, monitoring } }, towerId, now);
+  const legacy = { coordinateFrom: start, spatialTiltFrom: start };
+  assert.deepEqual(select(legacy), measured);
+  assert.throws(() => select({ ...legacy, spatialTiltFrom: now + hour }), /no verified absolute/);
+  assert.throws(() => select({ ...legacy, coordinateFrom: now }), /No complete absolute/);
+  const open = { ...period, aggregation: "raw", effectiveThrough: null, zConvention: "structural-tilt" };
+  assert.throws(() => select({ measurementPeriods: [open, { ...open, effectiveFrom: start + hour }] }), /conflicts/);
+});

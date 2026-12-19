@@ -1,16 +1,12 @@
 import { SETTINGS_LIMITS, mergeSystemSettings } from "../core/settingsDefaults.js?v=20261220.7";
 
-import { MonitoringSettingsEditor } from "./monitoringSettingsEditor.js?v=20261220.10";
+import { MonitoringSettingsEditor } from "./monitoringSettingsEditor.js?v=20261220.11";
 
 function setNestedValue(target, path, value) {
   const [group, field] = path.split(".");
   if (target[group] && field) {
     target[group][field] = value;
   }
-}
-
-function formatTilt(value) {
-  return Number.isFinite(Number(value)) ? Number(value).toFixed(2) : "—";
 }
 
 const ADDED_AT_FORMAT = new Intl.DateTimeFormat("en-GB", {
@@ -51,7 +47,6 @@ export class SettingsPage {
     this.abortController = new AbortController();
     this.active = false;
     this.busyAction = null;
-    this.currentTilt = null;
     this.towerRegistryState = this.towerRegistry?.getState() || { towers: [], initialized: true, error: null };
     this.towerDraft = { id: "", name: "", location: "" };
     this.towerValidationErrors = {};
@@ -61,10 +56,7 @@ export class SettingsPage {
     this.draft = mergeSystemSettings(this.savedSettings);
     this.validation = this.service.validate(this.draft);
     this.elements = this.collectElements();
-    this.monitoringEditor = new MonitoringSettingsEditor(options.sensorDataService, this.document, this.abortController.signal, () => {
-      this.currentTilt = null;
-      this.renderCurrentValues();
-    });
+    this.monitoringEditor = new MonitoringSettingsEditor(options.sensorDataService, this.document, this.abortController.signal);
 
     this.applyInputLimits();
     this.bindEvents();
@@ -81,8 +73,6 @@ export class SettingsPage {
     return {
       page: byId("settingsPage"),
       form: byId("systemSettingsForm"),
-      readButton: byId("settingsReadValues"),
-      currentValues: byId("settingsCurrentValues"),
       batteryRange: byId("settingsBatteryRange"),
       cancelButton: byId("settingsCancel"),
       applyButton: byId("settingsApply"),
@@ -125,7 +115,6 @@ export class SettingsPage {
       const eventName = input.type === "checkbox" || input.tagName === "SELECT" ? "change" : "input";
       this.listen(input, eventName, () => this.handleSettingInput(input));
     });
-    this.listen(this.elements.readButton, "click", () => this.readCurrentValues());
     this.listen(this.elements.cancelButton, "click", () => this.cancelChanges());
     this.listen(this.elements.applyButton, "click", () => this.applyChanges());
     [this.elements.towerId, this.elements.towerName, this.elements.towerLocation].forEach((input) => {
@@ -437,27 +426,12 @@ export class SettingsPage {
     }
   }
 
-  async readCurrentValues() {
-    await this.runAction("read", async () => {
-      try {
-        this.currentTilt = await this.monitoringEditor.readCurrentTilt();
-        this.renderCurrentValues();
-        this.announce("Current MPU6050 values were read successfully.");
-        this.onToast("Current MPU6050 values loaded.", "info");
-      } catch (error) {
-        this.window.console.error("Current MPU6050 values could not be read.", error);
-        this.onToast("Current MPU6050 values could not be read.", "error");
-      }
-    });
-  }
-
   cancelChanges() {
     if (this.busyAction || !this.isDirty()) {
       return;
     }
     this.draft = mergeSystemSettings(this.savedSettings);
     this.validation = this.service.validate(this.draft);
-    this.currentTilt = null;
     this.render();
     this.onToast("Unsaved system settings were discarded.", "info");
   }
@@ -514,19 +488,9 @@ export class SettingsPage {
         input.value = value ?? "";
       }
     });
-    this.renderCurrentValues();
     this.renderValidation();
     this.renderActionState();
     this.renderTowerManagement();
-  }
-
-  renderCurrentValues() {
-    if (!this.elements.currentValues) {
-      return;
-    }
-    this.elements.currentValues.textContent = this.currentTilt
-      ? `Sample read · X Roll ${formatTilt(this.currentTilt.x)}° · Y Pitch ${formatTilt(this.currentTilt.y)}° · Z Structural Tilt ${Number.isFinite(this.currentTilt.z) ? formatTilt(this.currentTilt.z) + "°" : "—"}`
-      : "";
   }
 
   renderValidation() {
@@ -551,7 +515,6 @@ export class SettingsPage {
       }
       control.disabled = busy;
     });
-    this.elements.readButton.disabled = busy;
     this.elements.cancelButton.disabled = busy || !this.isDirty();
     this.elements.applyButton.disabled = busy || !this.isDirty() || !this.validation.valid;
     const applyLabel = this.elements.applyButton.querySelector("span");

@@ -603,7 +603,7 @@ async function fetchSensorData(appsScriptUrl: string, sharedSecret: string, towe
           truncated: payload.meta?.truncated === true,
           monitoring: !towerId || payload.meta?.towerId === towerId
             ? normalizeMonitoring(payload.meta?.monitoring, payload.meta?.towerId) : null,
-          towerId: typeof payload.meta?.towerId === "string" ? payload.meta.towerId : towerId || null
+          towerId: typeof payload.meta?.towerId === "string" ? payload.meta.towerId : null
         }
       },
       200

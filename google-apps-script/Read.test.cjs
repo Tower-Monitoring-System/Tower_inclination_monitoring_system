@@ -35,7 +35,7 @@ function harness(rows, sheetHeaders = headers, writable = false) {
       opens++;
       assert.equal(id, 'sheet');
       return {
-        getSheetByName: name => name === 'TWR-01' ? sheet : null,
+        getSheetByName: name => name.toUpperCase() === 'TWR-01' ? sheet : null,
         getSheets: () => [sheet], getSpreadsheetTimeZone: () => 'Asia/Ho_Chi_Minh'
       };
     } },
@@ -123,6 +123,8 @@ test('unauthorized reads never open Sheets and missing tower or headers retain e
   assert.equal(h.read({ token: 'wrong', towerId: 'TWR-01' }).errorCode, 'UNAUTHORIZED');
   assert.equal(h.opens, 0);
   assert.equal(h.read({ token: 'secret', towerId: 'TWR-02' }).errorCode, 'SHEET_NOT_FOUND');
+  assert.equal(h.read({ token: 'secret', towerId: 'twr-01' }).errorCode, 'INVALID_TOWER_ID');
+  assert.equal(h.ranges.length, 0);
   assert.equal(h.read({ token: 'secret', towerId: 'bad/name' }).errorCode, 'INVALID_TOWER_ID');
   assert.equal(harness([], ['Date', 'Time']).read().errorCode, 'INVALID_SHEET_HEADERS');
 });

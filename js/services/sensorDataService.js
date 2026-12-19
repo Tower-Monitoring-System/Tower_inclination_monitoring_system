@@ -232,7 +232,12 @@ export class SensorDataService {
         }
         return monitoring;
       }
-      const normalized = normalizeSensorListPayload(payload, this.config.maximumRecords);
+      let normalized;
+      try {
+        normalized = normalizeSensorListPayload(payload, this.config.maximumRecords);
+      } catch (error) {
+        throw new SensorDataRequestError(error.message, { cause: error, code: "INVALID_SENSOR_DATA" });
+      }
       return Object.freeze({
         readings: normalized.readings,
         invalidRows: normalized.invalidRows,
@@ -243,7 +248,7 @@ export class SensorDataService {
           generatedAt: typeof payload?.meta?.generatedAt === "string"
             ? payload.meta.generatedAt
             : new Date().toISOString(),
-          towerId: options.towerId || payload?.meta?.towerId || null,
+          towerId: typeof payload?.meta?.towerId === "string" ? payload.meta.towerId : null,
           truncated: payload?.meta?.truncated === true,
           monitoring: !options.towerId || payload?.meta?.towerId === options.towerId
             ? readMonitoring(payload?.meta?.monitoring, payload?.meta?.towerId) : null

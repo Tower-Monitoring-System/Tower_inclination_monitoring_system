@@ -221,6 +221,8 @@ Add the same `SENSOR_MONITORING_WRITE_SECRET` to Apps Script **Script Properties
 
 Run **Set baseline** on the Node. In **System Settings → MPU6050 Reference**, select its tower, enter the three reference values, and select **Save**. Apps Script selects the verified measurement period for that tower and applies the new baseline from the next whole second. For TWR-01, the verified legacy X/Y and Spatial Tilt start dates can also establish a new period from the save time. When a new period is needed, the server stores it together with the baseline in one revision. Existing Sheet rows and the interpretation of earlier samples remain intact. **Reload settings** discards the draft and reloads the server’s values.
 
+**Read current values** loads the selected Tower’s latest complete absolute X/Y/Z sample from its active, verified measurement period and fills the reference draft. It shows the measurement timestamp in Vietnam time. If the latest row is incomplete, it checks earlier rows from the same period. Review the displayed time and pose before selecting **Save**. Saving is a separate action.
+
 Tilt thresholds can also be saved on their own. Battery settings use their own Apply button. Reload before editing again if another session saved first. Verified X/Y enable Absolute Tilt and the 3D orientation chart before a baseline exists. Physical Tilt requires a valid baseline at the sample time.
 
 Apps Script requires a verified X/Y convention and Structural Tilt Z for the three-value baseline. If Save reports missing or conflicting metadata, the administrator checks the tower’s catalog using the installed firmware and verified effective dates before the operator retries. LoRa v1 does not carry an installed firmware identifier.

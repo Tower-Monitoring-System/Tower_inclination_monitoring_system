@@ -714,10 +714,9 @@ function doPost(event) {
         : jsonResponse_({ ok: false, errorCode: "SHEET_UNAVAILABLE", error: "Sensor sheet is unavailable." });
     }
 
-    var resolvedTowerId = requestedTower.provided ? requestedTower.value : sheet.getName();
-
-    if (writeMonitoring && sheet.getName() !== resolvedTowerId) {
-      return monitoringWriteError_("INVALID_TOWER_ID", "Tower ID must match the sheet name.");
+    var resolvedTowerId = sheet.getName();
+    if (requestedTower.provided && requestedTower.value !== resolvedTowerId) {
+      return monitoringWriteError_("INVALID_TOWER_ID", "Tower ID must exactly match the Google Sheet tab name.");
     }
     var monitoring = getInclinationConfig_(snapshotScriptProperties_(properties), resolvedTowerId);
     var lastRow = sheet.getLastRow();

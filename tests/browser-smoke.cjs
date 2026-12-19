@@ -84,6 +84,7 @@ const initialRows = [
     let fail = false;
     const calls = [];
     const settingsWrites = [];
+    let releaseReferenceRead;
     await context.route('**/*', async route => {
       const url = route.request().url();
       if (url.startsWith(origin)) return route.continue();
@@ -109,6 +110,7 @@ const initialRows = [
         }
         calls.push(towerId);
         if (calls.length === 1) await initialGate;
+        if (releaseReferenceRead) await releaseReferenceRead;
         const data = towerId === 'TWR-02' ? [{ Date: '2026-10-07', Time: '10:08:30', X: -3, Y: 4, Z: 5, Battery: 12.5 }] : rows;
         return route.fulfill({ status: fail ? 502 : 200, contentType: 'application/json', headers: { 'Access-Control-Allow-Origin': '*' },
           body: JSON.stringify(fail ? { ok: false, error: 'Sensor data source is unavailable.' }
@@ -191,8 +193,21 @@ const initialRows = [
     const latestSample = settings.locator('#settingsCurrentValues');
     assert.equal(await latestSample.textContent(), '');
     assert.equal(await latestSample.isVisible(), false);
-    await settings.getByRole('button', { name: 'Read current values' }).click();
+    const read = settings.locator('#settingsReadValues');
+    let finishReferenceRead;
+    releaseReferenceRead = new Promise(resolve => { finishReferenceRead = resolve; });
+    const callsBeforeRead = calls.length;
+    await read.click();
+    assert.equal(await read.isDisabled(), true);
+    assert.equal(await read.getAttribute('aria-busy'), 'true');
+    assert.match(await latestSample.textContent(), /Reading the latest absolute angles for TWR-01/);
+    finishReferenceRead();
+    releaseReferenceRead = null;
     await page.waitForFunction(() => document.querySelector('#settingsCurrentValues').textContent.includes('Sample read'));
+    assert.match(await latestSample.textContent(), /TWR-01.*10:08:40 \(UTC\+7\)/);
+    assert.equal(await read.getAttribute('aria-busy'), 'false');
+    assert.ok(calls.length > callsBeforeRead);
+    assert.equal(settingsWrites.length, 0);
     const save = settings.getByRole('button', { name: 'Save', exact: true });
     assert.equal(await save.getAttribute('id'), 'saveMonitoringSettings');
     const xReference = page.locator('[data-monitoring-value="baseline.x"]');
@@ -200,7 +215,9 @@ const initialRows = [
     const zReference = page.locator('[data-monitoring-value="baseline.z"]');
     const relativeWarning = page.locator('[data-monitoring-value="inclination.relativeWarning"]');
     await page.waitForFunction(() => !document.querySelector('[data-monitoring-value="baseline.x"]').disabled);
-    assert.equal(await xReference.inputValue(), '0');
+    assert.deepEqual(await Promise.all([xReference.inputValue(), yReference.inputValue(), zReference.inputValue()]),
+      ['3.12', '3.88', '4.98']);
+    assert.equal(await save.isEnabled(), true);
     await xReference.fill('0.08');
     await yReference.fill('0.14');
     await zReference.fill('0.16');
@@ -225,6 +242,11 @@ const initialRows = [
       inclination: { x: 0.5, y: 0.5, relativeWarning: 0.4, relativeCritical: 0.75 }
     } });
     assert.equal(await xReference.inputValue(), '');
+    await read.click();
+    await page.waitForFunction(() => document.querySelector('#settingsCurrentValues').textContent.includes('current X/Y convention for TWR-02'));
+    assert.deepEqual(await Promise.all([xReference.inputValue(), yReference.inputValue(), zReference.inputValue()]),
+      ['', '', '']);
+    assert.equal(settingsWrites.length, 2);
     await xReference.fill('0.1');
     await yReference.fill('0.2');
     await save.click();

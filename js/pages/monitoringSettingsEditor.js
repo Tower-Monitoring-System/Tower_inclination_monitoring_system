@@ -3,29 +3,76 @@ import { MeasurementPeriods } from "../logic/historyPeriods.js?v=20261220.10";
 import { MonitoringSettings } from "../logic/monitoringSettings.js?v=20261220.10";
 import { renderTowerSelect, resolveSelectedTowerId } from "../logic/towerSelection.js";
 
+export function latestReferenceSample({ readings, meta }, towerId, now = Date.now()) {
+  if (meta.towerId !== towerId) throw new Error("The sensor-data response did not match Tower " + towerId + ".");
+  if (!readings.length) {
+    throw new Error(meta.rejected ? "The Google Sheet contains no valid sensor rows for " + towerId + "."
+      : "The Google Sheet has no sensor readings for " + towerId + ".");
+  }
+
+  const monitoring = meta.monitoring;
+  if (!monitoring || monitoring.metadataEditor?.invalid) {
+    throw new Error("The verified measurement metadata is unavailable for " + towerId + ".");
+  }
+  // Use the same effective-time scope as a baseline saved now.
+  const saveTime = Math.floor(now / 1000) * 1000 + 1000;
+  const periods = monitoring.measurementPeriods;
+  const scope = MeasurementPeriods.referenceScope(periods, towerId, saveTime);
+  const { policy: current } = MeasurementPeriods.selectedSettings(monitoring, saveTime, towerId);
+  if (scope === null || !["roll-folded-pitch", "roll-principal-pitch"].includes(current.coordinateConvention)) {
+    throw new Error("The current X/Y convention for " + towerId + " is missing or conflicts with another measurement period.");
+  }
+  if (current.zConvention !== "structural-tilt" || current.effectiveFrom > saveTime) {
+    throw new Error("The current firmware has no verified absolute Spatial Tilt Z for " + towerId + ".");
+  }
+
+  let latest = null;
+  for (const reading of readings) {
+    const { timestamp, x, y } = reading;
+    if (!Number.isSafeInteger(timestamp) || timestamp < 0 || timestamp > now ||
+        timestamp < (latest?.timestamp ?? -1) || !GravityTilt.hasAngles(reading) ||
+        MeasurementPeriods.referenceScope(periods, towerId, timestamp) !== scope) continue;
+    const { policy } = MeasurementPeriods.selectedSettings(monitoring, timestamp, towerId, now);
+    if (policy.coordinateConvention !== current.coordinateConvention || policy.zConvention !== "structural-tilt" ||
+        (policy.coordinateConvention === "roll-principal-pitch" && Math.abs(y) > 90)) continue;
+    const z = GravityTilt.structuralTiltAt(reading, policy.effectiveFrom, now, policy.effectiveThrough);
+    if (z !== null) latest = { timestamp, x, y, z };
+  }
+  if (!latest) throw new Error("No complete absolute X/Y/Z reading is available in the current verified period for " + towerId + ".");
+  return latest;
+}
+
+const sampleTime = new Intl.DateTimeFormat("en-GB", {
+  timeZone: "Asia/Ho_Chi_Minh", dateStyle: "short", timeStyle: "medium", hourCycle: "h23"
+});
+
 export class MonitoringSettingsEditor {
-  constructor(service, documentRef, signal, onTowerChange) {
+  constructor(service, documentRef, signal) {
     this.service = service;
     this.fields = [...documentRef.querySelectorAll("[data-monitoring-value]")];
     this.document = documentRef;
     this.towerSelect = documentRef.getElementById("monitoringTower");
     this.saveButton = documentRef.getElementById("saveMonitoringSettings");
     this.reloadButton = documentRef.getElementById("reloadMonitoringSettings");
+    this.readButton = documentRef.getElementById("settingsReadValues");
+    this.readLabel = this.readButton.querySelector("span");
+    this.readStatus = documentRef.getElementById("settingsCurrentValues");
     this.status = documentRef.getElementById("monitoringSettingsStatus");
     this.towerId = "";
     this.busy = false;
     this.dirty = false;
-    this.onTowerChange = onTowerChange;
     this.towerSelect.addEventListener("change", () => this.select(this.towerSelect.value), { signal });
     for (const input of this.fields) {
       input.addEventListener("input", () => {
         this.dirty = Boolean(this.edits());
         this.status.textContent = "";
+        if (input.dataset.monitoringValue.startsWith("baseline.")) this.readStatus.textContent = "";
         this.updateControls();
       }, { signal });
     }
     this.saveButton.addEventListener("click", () => void this.save(), { signal });
     this.reloadButton.addEventListener("click", () => void this.reload(), { signal });
+    this.readButton.addEventListener("click", () => void this.readCurrentTilt(), { signal });
   }
 
   open(towers, preferred) {
@@ -35,6 +82,7 @@ export class MonitoringSettingsEditor {
 
   close() {
     this.active = false;
+    this.referenceRead?.abort();
     this.unsubscribe?.();
     this.unsubscribe = null;
   }
@@ -50,7 +98,7 @@ export class MonitoringSettingsEditor {
   select(towerId) {
     this.unsubscribe?.();
     this.unsubscribe = null;
-    if (towerId !== this.towerId) this.onTowerChange();
+    this.readStatus.textContent = "";
     this.towerId = towerId;
     this.dirty = false;
     this.loadSnapshot(null);
@@ -97,6 +145,9 @@ export class MonitoringSettingsEditor {
     for (const input of this.fields) input.disabled = disabled;
     this.saveButton.disabled = disabled || !this.dirty;
     this.reloadButton.disabled = this.busy || !this.towerId;
+    this.readButton.disabled = this.busy || !this.towerId;
+    this.readLabel.textContent = this.referenceRead ? "Reading…" : "Read current values";
+    this.readButton.setAttribute("aria-busy", String(Boolean(this.referenceRead)));
     this.towerSelect.disabled = this.busy || !this.towerId;
   }
 
@@ -107,6 +158,7 @@ export class MonitoringSettingsEditor {
     try {
       const data = await this.service.fetchReadings({ towerId: this.towerId, force: true });
       this.dirty = false;
+      this.readStatus.textContent = "";
       this.loadSnapshot(data.meta.monitoring);
     } catch (error) {
       this.status.textContent = error.message;
@@ -135,6 +187,7 @@ export class MonitoringSettingsEditor {
     try {
       const monitoring = await this.service.saveMonitoringSettings(this.towerId, changes, this.settings.revision);
       this.dirty = false;
+      this.readStatus.textContent = "";
       this.loadSnapshot(monitoring);
       this.status.textContent = "Settings saved for " + this.towerId + ". They apply from the next second.";
     } catch (error) {
@@ -148,14 +201,33 @@ export class MonitoringSettingsEditor {
 
   async readCurrentTilt() {
     const towerId = this.towerId;
-    if (!towerId) throw new Error("Select a tower.");
-    const { readings, meta } = await this.service.fetchReadings({ towerId });
-    const now = Date.now();
-    const reading = readings.reduce((latest, value) =>
-      GravityTilt.isFresh(value.timestamp, now) && (!latest || value.timestamp >= latest.timestamp) ? value : latest, null);
-    if (!reading || towerId !== this.towerId) throw new Error("No recent MPU6050 reading.");
-    const configuration = meta.monitoring ?? {};
-    const value = MeasurementPeriods.evaluate(reading, configuration, now, towerId);
-    return { x: reading.x, y: reading.y, z: value.structuralTiltDegrees };
+    if (!towerId || this.busy) return;
+    const controller = new AbortController();
+    this.referenceRead = controller;
+    this.busy = true;
+    this.status.textContent = "";
+    this.readStatus.textContent = "Reading the latest absolute angles for " + towerId + "…";
+    this.updateControls();
+    try {
+      const result = await this.service.fetchReadings({ towerId, force: true, signal: controller.signal });
+      if (controller.signal.aborted || !this.active || this.towerId !== towerId) return;
+      const sample = latestReferenceSample(result, towerId);
+      if (!this.dirty) this.loadSnapshot(result.meta.monitoring);
+      for (const field of this.fields) {
+        const [group, axis] = field.dataset.monitoringValue.split(".");
+        if (group === "baseline") field.value = String(sample[axis]);
+      }
+      this.dirty = Boolean(this.edits());
+      this.readStatus.textContent = "Sample read · " + towerId + " · Measured " + sampleTime.format(sample.timestamp) +
+        " (UTC+7)." + (this.dirty ? " Review the values before selecting Save." : "");
+    } catch (error) {
+      this.readStatus.textContent = controller.signal.aborted ? "" :
+        error.name === "TimeoutError" ? "The sensor-data request timed out for " + towerId + "." : error.message;
+    } finally {
+      this.referenceRead = null;
+      this.busy = false;
+      if (this.active && !this.unsubscribe) this.updateTowers(this.towers);
+      this.updateControls();
+    }
   }
 }
