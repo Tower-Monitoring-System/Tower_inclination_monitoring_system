@@ -106,3 +106,15 @@ Lỗi nằm ở `readMeasurementCatalog_()`: một catalog có revision bỏ qua
 Mã vận hành thay đổi ở `google-apps-script/Code.gs`. `Read.test.cjs` và `tests/browser-smoke.cjs` bao phủ hồi quy. Các runtime test dùng chung nằm ở `tests/helpers/apps-script.cjs` và `tests/helpers/sensor-data-edge.cjs`. Edge production, frontend production, các kỳ mặc định, công thức và dữ liệu workbook giữ nguyên.
 
 Đối chiếu nguồn thật bằng [quy trình preview và rollback](SENSOR_DATA_SETUP.md#preview-verified-firmware-coverage-and-roll-back). Commit này không thay đổi cấu hình hoặc triển khai Apps Script và Supabase trên production.
+
+## Quy ước theo nguồn telemetry đã xác nhận
+
+Kiểm tra trực tiếp URL Apps Script mà cấu hình Master tham chiếu trả về `ok: true`, phiên bản `tower-telemetry-v9-firmware-coverage`, tìm đúng tab TWR-01 và đúng headers. POST được xác thực tới URL đó trả 191 mẫu trong khoảng từ 10/12 đến hết 17/12/2026. Phản hồi công bố kỳ thực nghiệm tháng 9 và kỳ MPU6050 bắt đầu lúc 11:16:29 ngày 19/12 (UTC+7). Dữ liệu từ 10–17/12 nằm giữa hai kỳ. Mốc bắt đầu của kỳ thứ hai gắn với bản baseline `automaticPeriod` cũ. Supabase trả 401 khi truy vấn không có phiên đăng nhập. Chưa xác nhận phản hồi Edge production có xác thực.
+
+Chạy trước và sau trên 237 mẫu thật đọc từ Apps Script và metadata thực tế đã trả về. Với mẫu cuối ngày 10/12, phản hồi cũ không dựng vector và không có Structural Tilt. Bản xem trước local với profile nguồn đã bật dựng vector, hiển thị Structural Tilt 0,14° và Absolute Tilt 0,142126669°. Physical Tilt vẫn không có giá trị vì mẫu đo trước baseline. Kết quả Physical Tilt trên mẫu ngày 19/12 giữ nguyên. Đối chiếu chạy tại local và chỉ đọc nguồn production.
+
+`SENSOR_TELEMETRY_SOURCE:<Tower ID>` xác nhận quy ước MPU6050 cho các hàng chưa phân loại trên đúng tab. Apps Script ưu tiên khoảng lịch sử đã khai báo và chỉ xuất các khoảng bổ sung theo hợp đồng API hiện có. Các ranh giới tương thích được giữ để baseline vẫn gắn với đúng mốc, kể cả baseline cũ từng tự sinh một kỳ. Phần đọc không ghi lại catalog, baseline hoặc hàng đo.
+
+Build và 115/115 unit/integration test đạt. Smoke test dùng trình duyệt desktop và mobile, Apps Script và Edge handler thực thi trên Sheets mô phỏng. Một dòng mới ngày 29/02/2028 hiển thị 3D sau Refresh mà không đổi metadata. Các kiểm thử riêng bao phủ ngày cũ, dữ liệu Z thiếu, baseline hỏng, Tower khác và kỳ ngoại lệ không xác minh. Diff của HTML, CSS, assets, JavaScript frontend và Edge production rỗng.
+
+Bản sửa local chưa được triển khai. [Quy trình xác nhận nguồn, xem trước và áp dụng](SENSOR_DATA_SETUP.md#configure-a-verified-mpu6050-source-without-dates)

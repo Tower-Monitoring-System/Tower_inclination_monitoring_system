@@ -592,3 +592,96 @@ test('seeded coverage and vector invariants for 1200 readings across three indep
     assert.deepEqual(h.propertyWrites, []);
   }
 });
+
+test('a source profile covers previously unclassified rows while keeping historical and baseline boundaries', async () => {
+  const towerId = 'TWR-01';
+  const h = harness([], undefined, true);
+  const at = date => Date.parse(date + 'T00:00:00+07:00');
+  const now = at('2028-03-12');
+  h.context.Date = class FixedDate extends Date { static now() { return now; } };
+  const node = 'node-folded-pitch-spatial-tilt';
+  const coordinateConvention = 'roll-folded-pitch';
+  const baselineFrom = at('2026-12-19');
+  const [archive] = h.read().meta.monitoring.measurementPeriods;
+  const unknown = { towerId, firmware: 'unclassified-import', coordinateConvention: 'unknown',
+    zConvention: 'unknown', aggregation: 'raw', effectiveFrom: at('2027-01-07'),
+    effectiveThrough: at('2027-01-08'), baseline: null };
+  const saved = { towerId, effectiveFrom: baselineFrom, baseline: { x: 1, y: 2, z: 3 },
+    automaticPeriod: true, coordinateConvention, scope: JSON.stringify([node, coordinateConvention, baselineFrom]),
+    measurementPeriod: { firmware: node, effectiveFrom: baselineFrom, effectiveThrough: null } };
+  h.properties['SENSOR_MEASUREMENT_PERIODS:TWR-01'] = JSON.stringify({ revision: 4, periods: [archive, unknown] });
+  h.properties['SENSOR_MONITORING_SETTINGS:TWR-01'] = JSON.stringify([saved]);
+
+  const { MeasurementPeriods } = await import('../js/logic/historyPeriods.js');
+  const read = configuration => (timestamp, x = 1, z = 3) =>
+    MeasurementPeriods.evaluate({ timestamp, x, y: 2, z }, configuration, now, towerId);
+  assert.equal(read(h.read().meta.monitoring)(at('2026-12-10')).orientation, null);
+
+  const beforeProperties = { ...h.properties };
+  const preview = JSON.parse(vm.runInContext('JSON.stringify(previewMonitoringSource_("TWR-01"))', h.context));
+  assert.deepEqual(h.properties, beforeProperties);
+  assert.deepEqual(h.propertyWrites, []);
+  assert.equal(preview.wholeSource, true);
+  assert.equal(preview.verifiedFrom, null);
+  assert.deepEqual(preview.overlaps, []);
+  assert.equal(preview.references[0].sameBaseline, true);
+
+  h.properties['SENSOR_TELEMETRY_SOURCE:TWR-01'] = node;
+  h.properties['SENSOR_NODE_FIRMWARE_FROM:TWR-01'] = '2026-12-20T00:00:00+07:00';
+  const monitoring = h.read().meta.monitoring;
+  assert.deepEqual(monitoring.measurementPeriods, preview.afterPeriods);
+  assert.ok(monitoring.measurementPeriods.some(period => period.firmware === node && period.effectiveThrough === null));
+  assert.deepEqual(monitoring.settingsRevisions, [saved]);
+  assert.deepEqual(monitoring.measurementPeriods.find(period => period.firmware === archive.firmware), archive);
+  assert.deepEqual(monitoring.measurementPeriods.find(period => period.firmware === unknown.firmware), unknown);
+
+  const evaluate = read(monitoring);
+  const samples = ['2024-02-29', '2026-12-10', '2026-12-16', '2028-02-29'].map(date => evaluate(at(date)));
+  for (const sample of samples) {
+    assert.deepEqual(sample.currentVector, samples[0].currentVector);
+    assert.equal(sample.orientation.absoluteTiltDegrees, samples[0].orientation.absoluteTiltDegrees);
+    assert.equal(sample.structuralTiltDegrees, 3);
+    assert.equal(sample.orientation.relativeTiltDegrees, null);
+    assert.equal(sample.assessment, null);
+  }
+  assert.equal(evaluate(baselineFrom - 1).orientation.relativeTiltDegrees, null);
+  assert.equal(evaluate(baselineFrom).orientation.relativeTiltDegrees, 0);
+  assert.ok(evaluate(baselineFrom + 1000, 2).orientation.relativeTiltDegrees > 0);
+  assert.equal(evaluate(baselineFrom, 1, null).structuralTiltDegrees, null);
+  assert.ok(evaluate(baselineFrom, 1, null).currentVector);
+  assert.equal(evaluate(unknown.effectiveFrom).orientation, null);
+  assert.equal(evaluate(unknown.effectiveThrough).orientation, null);
+  assert.equal(evaluate(unknown.effectiveThrough + 1000).structuralTiltDegrees, 3);
+
+  const other = harness([], undefined, false, 'TWR-02');
+  Object.assign(other.properties, h.properties);
+  assert.equal(other.read().meta.monitoring.measurementPeriods, undefined);
+  h.properties['SENSOR_MONITORING_SETTINGS:TWR-01'] = 'corrupt';
+  const corrupt = h.read().meta.monitoring;
+  assert.equal(corrupt.baselineConfigError, true);
+  assert.ok(read(corrupt)(baselineFrom).currentVector);
+  assert.equal(read(corrupt)(baselineFrom).orientation.relativeTiltDegrees, null);
+  h.properties['SENSOR_TELEMETRY_SOURCE:TWR-01'] = 'unknown-profile';
+  assert.equal(h.read().meta.monitoring.metadataEditor.invalid, true);
+  assert.equal(read(h.read().meta.monitoring)(at('2026-12-10')).orientation, null);
+});
+
+test('a source profile permits a verified bounded exception without rewriting the source or existing baseline', () => {
+  const h = harness([], undefined, true);
+  const towerId = 'TWR-01';
+  const from = Date.parse('2026-11-10T12:00:00+07:00');
+  const period = { firmware: 'legacy-yaw-sensor', coordinateConvention: 'roll-principal-pitch',
+    zConvention: 'yaw', aggregation: 'raw', effectiveFrom: from, effectiveThrough: from + 60_000, closeOpenPeriod: false };
+  const key = 'SENSOR_TELEMETRY_SOURCE:' + towerId;
+  const writeToken = 'tests-source-profile-write-secret-00001';
+  h.properties[key] = 'node-folded-pitch-spatial-tilt';
+  h.properties.SENSOR_MONITORING_WRITE_SECRET = writeToken;
+  const request = { token: 'secret', writeToken, towerId, action: 'write-monitoring', revision: 0, changes: { period } };
+  const saved = h.read(request);
+  assert.equal(saved.ok, true);
+  assert.equal(saved.meta.monitoring.measurementPeriods.find(entry => entry.firmware === period.firmware).zConvention, 'yaw');
+  assert.equal(saved.meta.monitoring.measurementPeriods.at(-1).effectiveFrom, period.effectiveThrough + 1);
+  assert.equal(h.properties[key], 'node-folded-pitch-spatial-tilt');
+  assert.equal(h.read({ ...request, revision: 1 }).errorCode, 'METADATA_OVERLAP');
+  assert.deepEqual(h.propertyWrites, ['SENSOR_MEASUREMENT_PERIODS:TWR-01']);
+});

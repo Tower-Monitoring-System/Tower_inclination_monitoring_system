@@ -565,7 +565,7 @@ var DEDUP_HEADERS = Object.freeze(["Key", "Status", "TargetRow", "Fingerprint", 
 // Fire-and-Forget co the tao nhieu Web App execution cung luc. Cho lock du lau
 // de request khong bi mat chi vi Master khong doc response BUSY.
 var TELEMETRY_LOCK_TIMEOUT_MS = 120000;
-var TELEMETRY_SERVICE_VERSION = "tower-telemetry-v9-firmware-coverage";
+var TELEMETRY_SERVICE_VERSION = "tower-telemetry-v10-source-profile";
 
 var EMAILJS_API_URL = "https://api.emailjs.com/api/v1.0/email/send";
 var EMAIL_ALERT_ENABLED_PROPERTY = "EMAIL_ALERT_ENABLED";
@@ -2205,12 +2205,7 @@ function readMeasurementCatalog_(source, towerId) {
     }
     var periods = MeasurementPeriods.normalize(records, towerId);
     if (periods.length !== records.length) throw new TypeError("Invalid period metadata");
-    var property = "SENSOR_NODE_FIRMWARE_FROM:" + towerId;
-    var verifiedStart = source.getProperty(property);
-    var verifiedFrom = parseMonitoringTimestamp_(verifiedStart);
-    var sourceInvalid = verifiedStart !== null && verifiedFrom === null;
-    if (sourceInvalid) console.warn("[MONITORING][PERIODS] Invalid timestamp in " + property);
-    return { revision: revision, periods: periods, verifiedFrom: verifiedFrom, invalid: false, sourceInvalid: sourceInvalid };
+    return { revision: revision, periods: periods, ...readTelemetrySource_(source, towerId), invalid: false };
   } catch (error) {
     console.warn("[MONITORING][PERIODS] " + towerId + ": " + error.message);
     // Keep raw rows readable without guessing their coordinate convention.
@@ -2218,6 +2213,24 @@ function readMeasurementCatalog_(source, towerId) {
       effectiveFrom: 0, effectiveThrough: null, coordinateConvention: "unknown", zConvention: "unknown",
       aggregation: "raw", baseline: null }] };
   }
+}
+
+// This property attests the convention of unclassified rows on this Tower's
+// exact telemetry tab. The older timestamp declaration is for mixed sources.
+function readTelemetrySource_(source, towerId) {
+  var profileKey = "SENSOR_TELEMETRY_SOURCE:" + towerId;
+  var profile = source.getProperty(profileKey);
+  if (profile !== null) {
+    var wholeSource = profile.trim() === MonitoringSettings.compatibleNode.firmware;
+    if (!wholeSource) console.warn("[MONITORING][SOURCE] Invalid profile in " + profileKey);
+    return { wholeSource: wholeSource, verifiedFrom: wholeSource ? 0 : null, sourceInvalid: !wholeSource };
+  }
+  var dateKey = "SENSOR_NODE_FIRMWARE_FROM:" + towerId;
+  var date = source.getProperty(dateKey);
+  var verifiedFrom = parseMonitoringTimestamp_(date);
+  var sourceInvalid = date !== null && verifiedFrom === null;
+  if (sourceInvalid) console.warn("[MONITORING][SOURCE] Invalid timestamp in " + dateKey);
+  return { wholeSource: false, verifiedFrom: verifiedFrom, sourceInvalid: sourceInvalid };
 }
 
 function getMeasurementPeriods_(source, towerId) {
@@ -2248,33 +2261,40 @@ function resolvedMeasurementPeriods_(catalog, towerId, revisions) {
   var legacy = periods.slice();
   if (catalog.verifiedFrom == null) return { periods: periods, derived: derived, legacy: legacy };
 
-  // Keep declared periods and their scopes intact. A different live firmware
-  // ends the verified source. Resuming it requires a new verified period.
-  var from = catalog.verifiedFrom;
   var node = MonitoringSettings.compatibleNode;
-  var handover = periods.find(period => period.aggregation !== "three-records" &&
+  var from = catalog.verifiedFrom;
+  // Only the old timestamp declaration implies a continuous installation that
+  // stops at its next handover. A source profile verifies the uncovered rows.
+  var handover = catalog.wholeSource ? null : periods.find(period => period.aggregation !== "three-records" &&
     (period.firmware !== node.firmware || period.coordinateConvention !== node.coordinateConvention ||
      period.zConvention !== node.zConvention) && (period.effectiveThrough ?? Infinity) >= from);
   var through = handover ? handover.effectiveFrom - 1 : Infinity;
-  var anchors = revisions.filter(item => item.baseline &&
-    item.measurementPeriod?.firmware === MonitoringSettings.compatibleNode.firmware &&
-    item.coordinateConvention === MonitoringSettings.compatibleNode.coordinateConvention)
-    .map(item => item.measurementPeriod).sort((a, b) => a.effectiveFrom - b.effectiveFrom);
+  var anchors = new Map();
+  for (var revision of revisions) {
+    var binding = revision.measurementPeriod;
+    if (binding?.firmware !== node.firmware || revision.coordinateConvention !== node.coordinateConvention) continue;
+    var end = binding.effectiveThrough ?? Infinity;
+    anchors.set(binding.effectiveFrom, Math.max(anchors.get(binding.effectiveFrom) ?? 0, end));
+  }
+  var boundaries = [...anchors].sort((a, b) => a[0] - b[0]);
 
+  // Scope boundaries on the response preserve old calibration keys. They do
+  // not determine whether the source supplies a valid X/Y/Z convention.
   function addGap(end) {
-    // Sheets timestamps are whole seconds. Do not synthesize a subsecond gap.
     if (Math.ceil(from / 1000) * 1000 > end) return;
-    for (var [index, anchor] of anchors.entries()) {
-      if (anchor.effectiveFrom < from || anchor.effectiveFrom > end) continue;
-      if (from < anchor.effectiveFrom) derived.push(compatibleNodePeriod_(towerId, from, anchor.effectiveFrom - 1));
-      from = anchor.effectiveFrom;
-      var close = Math.min(anchor.effectiveThrough ?? Infinity, end);
-      var nextAnchor = anchors.slice(index + 1).find(item => item.effectiveFrom > from);
-      if (nextAnchor) close = Math.min(close, nextAnchor.effectiveFrom - 1);
-      derived.push(compatibleNodePeriod_(towerId, from, close));
-      from = close + 1;
+    var scopedThrough = Infinity;
+    function appendUntil(boundary) {
+      if (boundary >= from) derived.push(compatibleNodePeriod_(towerId, from, boundary));
+      from = boundary + 1;
     }
-    if (from <= end && from !== Infinity) derived.push(compatibleNodePeriod_(towerId, from, end));
+    for (var [start, boundEnd] of boundaries) {
+      if (start < from || start > end) continue;
+      appendUntil(Math.min(start - 1, scopedThrough));
+      if (from < start) appendUntil(start - 1);
+      scopedThrough = boundEnd;
+    }
+    appendUntil(Math.min(scopedThrough, end));
+    if (from <= end && from !== Infinity) appendUntil(end);
   }
 
   for (var period of periods) {
@@ -2318,18 +2338,23 @@ function projectLegacyReferences_(resolved, revisions, baseline, towerId) {
   return result;
 }
 
-// Run via an editor wrapper with a Tower ID and a date verified from installation records.
+// Run via an editor wrapper. Omitting the date previews a whole-source declaration.
 function previewMonitoringSource_(towerId, verifiedStart) {
-  var verifiedFrom = parseMonitoringTimestamp_(verifiedStart);
+  var wholeSource = verifiedStart === undefined;
+  var verifiedFrom = wholeSource ? 0 : parseMonitoringTimestamp_(verifiedStart);
   if (typeof towerId !== "string" || !towerId.trim() || verifiedFrom === null) {
-    throw new TypeError("Provide the exact Tower ID and verified start with a +07:00 offset.");
+    throw new TypeError("Provide the exact Tower ID and, for a dated source, an ISO timestamp with +07:00.");
   }
 
   var source = snapshotScriptProperties_(PropertiesService.getScriptProperties());
-  var key = "SENSOR_NODE_FIRMWARE_FROM:" + towerId;
+  var profileKey = "SENSOR_TELEMETRY_SOURCE:" + towerId;
+  var dateKey = "SENSOR_NODE_FIRMWARE_FROM:" + towerId;
   var before = getInclinationConfig_(source, towerId);
   var after = getInclinationConfig_({
-    getProperty: name => name === key ? verifiedStart : source.getProperty(name)
+    getProperty: name => {
+      if (name === profileKey) return wholeSource ? MonitoringSettings.compatibleNode.firmware : null;
+      return name === dateKey && !wholeSource ? verifiedStart : source.getProperty(name);
+    }
   }, towerId);
   var revisions = readMonitoringRevisions_(source, towerId);
   var references = (revisions ?? []).flatMap(revision => {
@@ -2346,7 +2371,7 @@ function previewMonitoringSource_(towerId, verifiedStart) {
     .filter(previous => (previous.effectiveThrough ?? Infinity) >= period.effectiveFrom)
     .map(previous => ({ previous: previous.firmware, next: period.firmware, effectiveFrom: period.effectiveFrom })));
   return {
-    towerId: towerId, verifiedFrom: verifiedFrom,
+    towerId: towerId, verifiedFrom: wholeSource ? null : verifiedFrom, wholeSource: wholeSource,
     beforePeriods: before.measurementPeriods ?? [], afterPeriods: periods, overlaps: overlaps,
     invalidCatalog: after.metadataEditor?.invalid === true, invalidRevisions: revisions === null,
     undatedLegacyBaseline: Boolean(before.baseline && !Number.isFinite(before.baseline.effectiveFrom)),
@@ -2375,17 +2400,18 @@ function writeMeasurementPeriod_(request, properties, source, towerId, change) {
 
   var from = change.effectiveFrom;
   var through = change.effectiveThrough ?? Infinity;
-  var current = resolvedMeasurementPeriods_(catalog, towerId, revisions).periods;
+  var current = resolvedMeasurementPeriods_(catalog, towerId, revisions);
   var closing;
   if (change.closeOpenPeriod) {
-    var open = current.filter(period => period.effectiveThrough === null && period.effectiveFrom < from);
+    var open = current.periods.filter(period => period.effectiveThrough === null && period.effectiveFrom < from);
     // A replacement starts at an explicit handover. Closing an open period may not rewrite its observed past.
     if (open.length !== 1 || from <= Date.now() || from - 1000 < open[0].effectiveFrom) {
       return monitoringWriteError_("INVALID_METADATA", "To close an open period, choose a future start after that period’s start.");
     }
     closing = open[0];
   }
-  if (current.some(period => period !== closing &&
+  var protectedPeriods = catalog.wholeSource ? catalog.periods : current.periods;
+  if (protectedPeriods.some(period => period !== closing &&
       from <= (period.effectiveThrough ?? Infinity) && period.effectiveFrom <= through)) {
     return monitoringWriteError_("METADATA_OVERLAP", "This range overlaps a saved period. Adjust the dates or close the open period at a future handover.");
   }
@@ -2397,7 +2423,7 @@ function writeMeasurementPeriod_(request, properties, source, towerId, change) {
   periods.push({ ...period, towerId: towerId, baseline: null });
   periods.sort((first, second) => first.effectiveFrom - second.effectiveFrom);
   var resolved = resolvedMeasurementPeriods_({ ...catalog, periods: periods }, towerId, revisions);
-  if (baselineScopesChanged_(revisions, towerId, current, resolved.periods)) {
+  if (baselineScopesChanged_(revisions, towerId, current.periods, resolved.periods)) {
     return monitoringWriteError_("METADATA_BASELINE_CONFLICT", "This period changes the scope of a saved baseline. Use a future handover after the saved reference.");
   }
   var serialized = JSON.stringify({ revision: catalog.revision + 1, periods: periods });

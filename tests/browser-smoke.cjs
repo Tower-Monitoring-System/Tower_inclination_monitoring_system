@@ -435,10 +435,9 @@ const initialRows = [
     const towerId = 'TWR-01';
     const firmware = 'node-folded-pitch-spatial-tilt';
     const convention = 'roll-folded-pitch';
-    const verifiedStart = '2026-12-01T00:00:00+07:00';
-    const firmwareFrom = Date.parse(verifiedStart);
+    const firmwareFrom = Date.parse('2026-12-18T12:05:00+07:00');
     Object.assign(gas.properties, {
-      ['SENSOR_NODE_FIRMWARE_FROM:' + towerId]: verifiedStart,
+      ['SENSOR_TELEMETRY_SOURCE:' + towerId]: firmware,
       ['SENSOR_MEASUREMENT_PERIODS:' + towerId]: JSON.stringify({
         revision: 7, periods: monitoring.measurementPeriods
       }),
@@ -446,7 +445,7 @@ const initialRows = [
         towerId, coordinateConvention: convention,
         scope: JSON.stringify([firmware, convention, firmwareFrom]),
         measurementPeriod: { firmware, effectiveFrom: firmwareFrom, effectiveThrough: null },
-        effectiveFrom: Date.parse('2026-12-18T12:05:00+07:00'), baseline: { x: 0, y: 0 }
+        effectiveFrom: firmwareFrom, automaticPeriod: true, baseline: { x: 0, y: 0, z: 0 }
       }])
     });
     backend = edgeHarness();
