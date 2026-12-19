@@ -1,65 +1,12 @@
 const assert = require('node:assert/strict');
-const fs = require('node:fs');
-const path = require('node:path');
 const vm = require('node:vm');
 const { test } = require('node:test');
 
-const source = fs.readFileSync(path.join(__dirname, 'Code.gs'), 'utf8');
-const headers = ['Date', 'Time', 'X', 'Y', 'Z', 'Battery'];
+const { harness, headers } = require('../tests/helpers/apps-script.cjs');
+
 function sample(index, x = 1) {
   const timestamp = new Date(Date.UTC(2026, 0, 1) + index * 60_000).toISOString();
   return [timestamp.slice(0, 10), timestamp.slice(11, 19), x, 0, 0, 13.2];
-}
-function harness(rows, sheetHeaders = headers, writable = false) {
-  const ranges = [];
-  const propertyWrites = [];
-  let opens = 0;
-  const properties = { SENSOR_DATA_SHARED_SECRET: 'secret', SENSOR_SHEET_ID: 'sheet', SENSOR_SHEET_NAME: 'TWR-01' };
-  const sheet = {
-    getName: () => 'TWR-01', getLastRow: () => rows.length + 1, getLastColumn: () => sheetHeaders.length,
-    getRange(start, column, count, width) {
-      ranges.push({ start, column, count, width });
-      return { getValues() {
-        return [sheetHeaders, ...rows].slice(start - 1, start - 1 + count)
-          .map(row => row.slice(column - 1, column - 1 + width));
-      } };
-    }
-  };
-  const context = vm.createContext({
-    console: { error() {}, log() {}, warn() {} },
-    PropertiesService: { getScriptProperties: () => ({ getProperty: name => properties[name] ?? null, getProperties: () => ({ ...properties }), setProperty: (name, value) => {
-      propertyWrites.push(name);
-      properties[name] = value;
-    } }) },
-    SpreadsheetApp: { openById(id) {
-      opens++;
-      assert.equal(id, 'sheet');
-      return {
-        getSheetByName: name => name.toUpperCase() === 'TWR-01' ? sheet : null,
-        getSheets: () => [sheet], getSpreadsheetTimeZone: () => 'Asia/Ho_Chi_Minh'
-      };
-    } },
-    Session: { getScriptTimeZone: () => 'Asia/Ho_Chi_Minh' },
-    Utilities: { formatDate(value, _zone, format) {
-      const local = new Date(value.getTime() + 7 * 3600_000).toISOString();
-      return format === 'yyyy-MM-dd' ? local.slice(0, 10) : local.slice(11, 19);
-    } },
-    ContentService: { MimeType: { JSON: 'json' }, createTextOutput: content => ({
-      setMimeType() { return this; }, getContent: () => content
-    }) },
-    UrlFetchApp: { fetch() { throw new Error('Read requests must never send email'); } },
-    LockService: { getScriptLock() {
-      if (!writable) throw new Error('Read requests must not acquire the ingestion lock');
-      return { tryLock: () => true, releaseLock() {} };
-    } }
-  });
-  vm.runInContext(source, context, { filename: 'Code.gs' });
-  return {
-    ranges, propertyWrites, properties, context, get opens() { return opens; },
-    read(payload = { token: 'secret', towerId: 'TWR-01' }) {
-      return JSON.parse(context.doPost({ postData: { contents: JSON.stringify(payload) } }).getContent());
-    }
-  };
 }
 
 test('reads the latest 20000 valid timestamps across all chunks despite out-of-order rows', () => {
@@ -475,4 +422,173 @@ test('bounded history queries page past 20000 rows, excluding future samples and
   assert.equal(older.data.at(-1).Time, '00:11:00');
   assert.equal(h.read(request).data.at(-1).Date, first.data.at(-1).Date);
   assert.equal(h.read({ ...request, range: { from: before, before } }).errorCode, 'INVALID_HISTORY_RANGE');
+});
+
+test('a verified firmware source covers later samples even when the historical tower catalog has a revision', async () => {
+  const towerId = 'TWR-01';
+  const firmwareFrom = Date.parse('2026-12-01T00:00:00+07:00');
+  const baselineFrom = Date.parse('2026-12-18T00:00:00+07:00');
+  const now = Date.parse('2027-04-01T00:00:00+07:00');
+  const rows = [
+    ...Array.from({ length: 8 }, (_, index) =>
+      [`2026-12-${10 + index}`, '09:13:17', -3, 4, '5', 13]),
+    ['2026-12-19', '11:23:47', -3, 4, 5, 13],
+    ['2027-03-17', '20:01:03', '-3', '4', 5, 13],
+  ];
+  const h = harness(rows);
+  h.context.Date = class FixedDate extends Date { static now() { return now; } };
+  const archive = h.read().meta.monitoring.measurementPeriods;
+  h.properties['SENSOR_MEASUREMENT_PERIODS:TWR-01'] = JSON.stringify({ revision: 4, periods: archive });
+  h.properties['SENSOR_NODE_FIRMWARE_FROM:TWR-01'] = '2026-12-01T00:00:00+07:00';
+  const firmware = 'node-folded-pitch-spatial-tilt';
+  const coordinateConvention = 'roll-folded-pitch';
+  h.properties['SENSOR_MONITORING_SETTINGS:TWR-01'] = JSON.stringify([{
+    baseline: { x: 0, y: 0 }, effectiveFrom: baselineFrom, towerId, coordinateConvention,
+    scope: JSON.stringify([firmware, coordinateConvention, firmwareFrom]),
+    measurementPeriod: { firmware, effectiveFrom: firmwareFrom, effectiveThrough: null }
+  }]);
+  const result = h.read();
+  assert.equal(result.ok, true);
+  assert.equal(result.meta.monitoring.metadataEditor.revision, 4);
+  assert.deepEqual(result.meta.monitoring.measurementPeriods[0], archive[0]);
+  const { normalizeSensorListPayload } = await import('../js/logic/sensorDataProcessor.js');
+  const { createTowerViewModel } = await import('../js/logic/towerMonitoringProcessor.js');
+  const records = normalizeSensorListPayload(result).readings;
+  const views = records.map(reading => createTowerViewModel({ id: towerId }, records, {
+    configuration: { ...result.meta.monitoring, towerId }, now, filter: { period: 'day', day: reading.date }
+  }));
+  assert.equal(views.length, 10);
+  assert.ok(views.every(view => view.structuralTiltDegrees === 5 && view.currentVector && view.absoluteTiltDegrees > 0));
+  assert.ok(views.slice(0, 8).every(view => view.relativeTiltDegrees === null));
+  assert.equal(views[8].relativeTiltDegrees, views[9].relativeTiltDegrees);
+  assert.ok(views[9].relativeTiltDegrees > 0);
+  assert.deepEqual(h.propertyWrites, []);
+});
+
+test('source dry run preserves declared boundaries, old generated scopes and legacy reference dates', async () => {
+  const towerId = 'TWR-01';
+  const h = harness([]);
+  const at = value => Date.parse(value + '+07:00');
+  const start = '2026-10-01T00:00:00';
+  const legacyFrom = at('2026-10-02T08:00:00');
+  const savedFrom = at('2026-12-19T10:00:00');
+  const changeover = at('2027-01-01T00:00:00');
+  const now = at('2027-02-01T00:00:00');
+  h.context.Date = class FixedDate extends Date { static now() { return now; } };
+  const firmware = 'node-folded-pitch-spatial-tilt';
+  const coordinateConvention = 'roll-folded-pitch';
+  const [archive] = h.read().meta.monitoring.measurementPeriods;
+  const legacy = { towerId, firmware: 'different-firmware', coordinateConvention: 'roll-principal-pitch',
+    zConvention: 'yaw', aggregation: 'raw', effectiveFrom: changeover, effectiveThrough: changeover + 30_000, baseline: null };
+  const storedReference = { towerId, effectiveFrom: savedFrom, scope: JSON.stringify([firmware, coordinateConvention, savedFrom]),
+    coordinateConvention, baseline: { x: 3, y: 4, z: 5 }, automaticPeriod: true,
+    measurementPeriod: { firmware, effectiveFrom: savedFrom, effectiveThrough: null } };
+
+  Object.assign(h.properties, {
+    SENSOR_COORDINATE_FROM: start + '+07:00', SENSOR_SPATIAL_TILT_FROM: start + '+07:00',
+    'SENSOR_MONITORING_SETTINGS:TWR-01': JSON.stringify([
+      { effectiveFrom: legacyFrom, scope: 'unprofiled:' + archive.effectiveThrough, baseline: { x: 1, y: 2 } },
+      storedReference
+    ]),
+    'SENSOR_MEASUREMENT_PERIODS:TWR-01': JSON.stringify({ revision: 7, periods: [legacy, archive] })
+  });
+  const backups = { ...h.properties };
+  const preview = JSON.parse(vm.runInContext(
+    `JSON.stringify(previewMonitoringSource_("TWR-01", ${JSON.stringify(start + '+07:00')}))`, h.context));
+  assert.deepEqual(h.properties, backups);
+  assert.deepEqual(h.propertyWrites, []);
+  assert.equal(preview.references[0].sameBaseline, true);
+  assert.equal(preview.references[1].storedScope, preview.references[1].afterScope);
+  h.properties['SENSOR_NODE_FIRMWARE_FROM:TWR-01'] = start + '+07:00';
+  const configuration = h.read().meta.monitoring;
+  assert.deepEqual(configuration.measurementPeriods, preview.afterPeriods);
+  assert.deepEqual(configuration.measurementPeriods, h.read().meta.monitoring.measurementPeriods);
+  assert.equal(configuration.measurementPeriods.at(-2).effectiveThrough, changeover - 1);
+  assert.deepEqual(configuration.measurementPeriods.at(-1), legacy);
+  assert.deepEqual(configuration.measurementPeriods[0], archive);
+  assert.deepEqual(configuration.settingsRevisions[1], storedReference);
+  assert.equal(h.properties['SENSOR_MONITORING_SETTINGS:TWR-01'], backups['SENSOR_MONITORING_SETTINGS:TWR-01']);
+  const { MeasurementPeriods } = await import('../js/logic/historyPeriods.js');
+  const evaluate = (timestamp, z = 5) => MeasurementPeriods.evaluate({ timestamp, x: 1, y: 2, z }, configuration, now, towerId);
+  assert.equal(evaluate(at(start) - 1).orientation, null);
+  assert.equal(evaluate(legacyFrom - 1).orientation.relativeTiltDegrees, null);
+  assert.equal(evaluate(legacyFrom).orientation.relativeTiltDegrees, 0);
+  assert.ok(evaluate(savedFrom).orientation.relativeTiltDegrees > 0);
+  assert.equal(evaluate(changeover - 1).structuralTiltDegrees, 5);
+  assert.equal(evaluate(changeover).structuralTiltDegrees, null);
+  assert.equal(evaluate(legacy.effectiveThrough + 1).orientation, null);
+  assert.equal(evaluate(savedFrom, -1).structuralTiltDegrees, null);
+  assert.equal(evaluate(savedFrom, null).structuralTiltDegrees, null);
+  assert.ok(evaluate(savedFrom, null).currentVector);
+
+  h.properties['SENSOR_MEASUREMENT_PERIODS:TWR-01'] = JSON.stringify({ revision: 8, periods: [
+    archive, legacy, { ...legacy, firmware: 'conflicting-source' }
+  ] });
+  const conflicting = h.read().meta.monitoring;
+  assert.equal(MeasurementPeriods.evaluate({ timestamp: changeover, x: 1, y: 2, z: 5 },
+    conflicting, now, towerId).orientation, null);
+
+  h.properties['SENSOR_NODE_FIRMWARE_FROM:TWR-01'] = '2026-02-30T00:00:00+07:00';
+  const invalidSource = h.read().meta.monitoring;
+  assert.equal(invalidSource.metadataEditor.invalid, true);
+  assert.deepEqual(invalidSource.measurementPeriods[0], archive, 'an invalid source date cannot erase verified history');
+});
+
+test('seeded coverage and vector invariants for 1200 readings across three independently verified towers', async () => {
+  const { MeasurementPeriods } = await import('../js/logic/historyPeriods.js');
+  const { normalizeSensorListPayload } = await import('../js/logic/sensorDataProcessor.js');
+  let seed = 831_063;
+  const random = () => ((seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0) / 4294967296);
+  const start = Date.parse('2024-01-01T00:00:00+07:00');
+  const now = Date.parse('2031-01-01T00:00:00+07:00');
+  const day = 86_400_000;
+  const firmware = 'node-folded-pitch-spatial-tilt';
+  const coordinateConvention = 'roll-folded-pitch';
+  const closeness = (actual, expected) => assert.ok(Math.abs(actual - expected) < 1e-9, actual + ' != ' + expected);
+
+  for (const towerId of ['TWR-05', 'TWR-12', 'TWR-28']) {
+    const reference = { x: random() * 360 - 180, y: random() * 360 - 180 };
+    const rows = [];
+    const h = harness(rows, undefined, false, towerId);
+    h.context.Date = class FixedDate extends Date { static now() { return now; } };
+    h.properties['SENSOR_NODE_FIRMWARE_FROM:' + towerId] = '2024-01-01T00:00:00+07:00';
+    h.properties['SENSOR_MEASUREMENT_PERIODS:' + towerId] = JSON.stringify({ revision: 13, periods: [] });
+    h.properties['SENSOR_MONITORING_SETTINGS:' + towerId] = JSON.stringify([{
+      towerId, effectiveFrom: start, baseline: reference, coordinateConvention,
+      scope: JSON.stringify([firmware, coordinateConvention, start]),
+      measurementPeriod: { firmware, effectiveFrom: start, effectiveThrough: null }
+    }]);
+    const boundaries = [[0, 0, 0], [-90, 90, 90], [179.99999999, -179.99999999, 180],
+      [-180, 180, 0], [1e-10, -1e-10, 90], [reference.x, reference.y, 180]];
+    for (let index = 0; index < 400; index += 1) {
+      const local = new Date(Math.floor((start + Math.floor(random() * 1800) * day + index * 60000 + 7 * 3600000) / 1000) * 1000).toISOString();
+      const [x, y, z] = boundaries[index] ?? [random() * 360 - 180, random() * 360 - 180, random() * 180];
+      rows.unshift([local.slice(0, 10), local.slice(11, 19), x, y, z, 13]);
+    }
+    const result = h.read();
+    const records = normalizeSensorListPayload(result).readings;
+    assert.equal(records.length, 400);
+    const configuration = { ...result.meta.monitoring, towerId };
+    Object.assign(h.context, { records, configuration, now, towerId });
+    const backend = JSON.parse(vm.runInContext('JSON.stringify(records.map(record => MeasurementPeriods.evaluate(record, configuration, now, towerId)))', h.context));
+    records.forEach((reading, index) => {
+      const evaluation = MeasurementPeriods.evaluate(reading, configuration, now, towerId);
+      const shifted = MeasurementPeriods.evaluate({ ...reading, timestamp: reading.timestamp + day }, configuration, now, towerId);
+      const { x, y, z } = evaluation.currentVector;
+      closeness(Math.hypot(x, y, z), 1);
+      const { absoluteTiltDegrees, relativeTiltDegrees } = evaluation.orientation;
+      assert.ok(Number.isFinite(absoluteTiltDegrees) && absoluteTiltDegrees >= 0 && absoluteTiltDegrees <= 180);
+      assert.ok(Number.isFinite(relativeTiltDegrees) && relativeTiltDegrees >= 0 && relativeTiltDegrees <= 180);
+      assert.equal(evaluation.structuralTiltDegrees, reading.z);
+      if (reading.x === reference.x && reading.y === reference.y) closeness(relativeTiltDegrees, 0);
+      assert.deepEqual(evaluation.currentVector, shifted.currentVector);
+      assert.deepEqual(evaluation.orientation, shifted.orientation);
+      const fixedDate = MeasurementPeriods.evaluate({ ...reading, timestamp: start + day }, configuration, now, towerId);
+      assert.deepEqual(fixedDate.currentVector, evaluation.currentVector);
+      assert.deepEqual(fixedDate.orientation, evaluation.orientation);
+      assert.deepEqual(evaluation.orientation, backend[index].orientation);
+    });
+    assert.equal(MeasurementPeriods.evaluate(records[0], configuration, now, 'UNVERIFIED').orientation, null);
+    assert.deepEqual(h.propertyWrites, []);
+  }
 });

@@ -88,3 +88,21 @@ Fixture [24 dòng Node ngày 19/12/2026](../tests/fixtures/node-2026-12-19.tsv) 
 | 23:00 | 0,16 | 0,000 | Stable |
 
 Workbook có dữ liệu ngày 09, 10, 11 và 26/09 cùng ngày 02/10/2026. Ngày 02/09/2026 được kiểm tra bằng ca tổng hợp vì workbook không có dòng ngày đó. Tám ngày sinh từ seed cố định kiểm tra quy tắc áp dụng ngoài lịch thực nghiệm. Kết quả local dùng dữ liệu, đăng nhập, giao tiếp Sheets, Edge Function và EmailJS mô phỏng. Cấu hình firmware và xác nhận lưu trên dịch vụ đang vận hành thực hiện theo [hướng dẫn cập nhật](SENSOR_DATA_SETUP.md#release-checklist-for-baseline-and-alert-policy).
+
+## Hồi quy phạm vi firmware trên catalog đã có revision
+
+Lỗi nằm ở `readMeasurementCatalog_()`: một catalog có revision bỏ qua `SENSOR_NODE_FIRMWARE_FROM:<Tower ID>`. Kỳ thực nghiệm đã khai báo trong catalog vẫn được giải đúng. Một số mẫu gần đây có thể rơi vào kỳ tạo từ baseline cũ, trong khi các mẫu hợp lệ bên ngoài kỳ ấy vẫn thiếu quy ước. Khi đó Sheets và List còn X/Y, nhưng `MeasurementPeriods.evaluate()` không có quy ước để tạo vector. Canvas hiển thị trạng thái thiếu orientation theo đúng dữ liệu nhận được. Các ngày cụ thể trên production cần được đối chiếu với catalog và mốc nguồn thực tế.
+
+| Phạm vi | Kết quả |
+| --- | --- |
+| Hồi quy ban đầu trên `0706419` | Ba mẫu Node hợp lệ đi qua catalog đã có revision nhưng Structural Tilt đều là null. |
+| Hồi quy sau sửa | Các mẫu từ 10–17/12/2026, 19/12/2026 và 17/03/2027 hiển thị cùng Structural và Absolute Tilt với cùng số đo. Physical Tilt chỉ có từ mốc baseline. |
+| Hồi quy bài báo | Các test Hình 11 ngày 09–10/09/2026 và trung bình 66 giờ vẫn đạt với workbook gốc. |
+| Kiểm thử theo seed | 1.200 mẫu qua ba Tower, nhiều năm và toàn miền góc. Vector có norm xấp xỉ 1, hai góc nằm trong 0–180°, Physical Tilt bằng 0 khi vector trùng nhau. Dời mẫu sang ngày khác trong cùng phạm vi giữ nguyên vector và kết quả. Tính nhiều bộ giá trị trên cùng ngày cũng cho đúng kết quả tương ứng. |
+| Ranh giới và lịch sử | Kiểm tra Z thiếu hoặc âm, đổi firmware, catalog xung đột, baseline cũ, ngày nhuận, mốc UTC+7 và phân trang 20.000 timestamp. |
+| Kiểm tra build và tích hợp | Build đồng bộ các khối sinh tự động. 113/113 unit và integration test đạt. |
+| Chrome smoke | Desktop và mobile đạt. Luồng Sheets giả lập → Apps Script → Edge → canvas dùng dữ liệu thực của fixture. Refresh nhận mẫu mới ngày 29/02/2028 và vẽ Physical Tilt 179,00° với cùng metadata. |
+
+Mã vận hành thay đổi ở `google-apps-script/Code.gs`. `Read.test.cjs` và `tests/browser-smoke.cjs` bao phủ hồi quy. Các runtime test dùng chung nằm ở `tests/helpers/apps-script.cjs` và `tests/helpers/sensor-data-edge.cjs`. Edge production, frontend production, các kỳ mặc định, công thức và dữ liệu workbook giữ nguyên.
+
+Đối chiếu nguồn thật bằng [quy trình preview và rollback](SENSOR_DATA_SETUP.md#preview-verified-firmware-coverage-and-roll-back). Commit này không thay đổi cấu hình hoặc triển khai Apps Script và Supabase trên production.

@@ -8,6 +8,8 @@ const fs = require('node:fs/promises');
 const path = require('node:path');
 const { chromium } = require(process.argv[2] || 'playwright');
 const root = path.resolve(__dirname, '..');
+const { harness: appsHarness } = require('./helpers/apps-script.cjs');
+const { harness: edgeHarness } = require('./helpers/sensor-data-edge.cjs');
 const sdk = `export function createClient() {
   return { auth: {
     async getUser() { return { data: { user: { id: 'smoke-user' } } }; },
@@ -87,6 +89,9 @@ const initialRows = [
     const calls = [];
     const settingsWrites = [];
     let releaseReferenceRead;
+    let backend;
+    const backendOrigin = 'https://tower.example';
+    const cors = { 'Access-Control-Allow-Origin': '*' };
     await context.route('**/*', async route => {
       const url = route.request().url();
       if (url.startsWith(origin)) return route.continue();
@@ -98,6 +103,10 @@ const initialRows = [
           headers: { 'Access-Control-Allow-Origin': '*', 'Access-Control-Allow-Headers': '*', 'Access-Control-Allow-Methods': 'POST, OPTIONS' } });
         const request = route.request().postDataJSON();
         const { towerId } = request;
+        if (backend) {
+          const result = await backend.request(towerId, 'operator', backendOrigin, request);
+          return route.fulfill({ status: result.status, contentType: 'application/json', headers: cors, body: await result.text() });
+        }
         if (request.action === 'write-monitoring') {
           settingsWrites.push(request);
           const target = towerId === 'TWR-01' ? monitoring : otherMonitoring;
@@ -417,8 +426,72 @@ const initialRows = [
     await page.locator('#baselineSavedTime').waitFor({ state: 'visible' });
     assert.match(await page.locator('#baselineSavedTime').textContent(), /07\/10\/2026.*10:00:00/);
     assert.equal(await xReference.inputValue(), '0.08');
+    // Run the real Apps Script and Edge handlers against a Sheets fixture.
+    const sourceRows = paperRows.map(row => [row.Date, row.Time, row.X, row.Y, row.Z, row.Battery]);
+    sourceRows.push(['2026-12-10', '08:13:17', -3, 4, 5, 13], ['2026-12-19', '09:11:52', -3, 4, 5, 13]);
+    const gas = appsHarness(sourceRows, undefined, true);
+    const simulatedNow = Date.parse('2028-03-01T00:05:00+07:00');
+    gas.context.Date = class FixedDate extends Date { static now() { return simulatedNow; } };
+    const towerId = 'TWR-01';
+    const firmware = 'node-folded-pitch-spatial-tilt';
+    const convention = 'roll-folded-pitch';
+    const verifiedStart = '2026-12-01T00:00:00+07:00';
+    const firmwareFrom = Date.parse(verifiedStart);
+    Object.assign(gas.properties, {
+      ['SENSOR_NODE_FIRMWARE_FROM:' + towerId]: verifiedStart,
+      ['SENSOR_MEASUREMENT_PERIODS:' + towerId]: JSON.stringify({
+        revision: 7, periods: monitoring.measurementPeriods
+      }),
+      ['SENSOR_MONITORING_SETTINGS:' + towerId]: JSON.stringify([{
+        towerId, coordinateConvention: convention,
+        scope: JSON.stringify([firmware, convention, firmwareFrom]),
+        measurementPeriod: { firmware, effectiveFrom: firmwareFrom, effectiveThrough: null },
+        effectiveFrom: Date.parse('2026-12-18T12:05:00+07:00'), baseline: { x: 0, y: 0 }
+      }])
+    });
+    backend = edgeHarness();
+    backend.env.GOOGLE_APPS_SCRIPT_SHARED_SECRET = 'secret';
+    backend.advance(simulatedNow - Date.parse('2026-10-07T02:00:00Z'));
+    backend.respond(async (_url, options) => Response.json(gas.read(JSON.parse(options.body))));
+    await page.clock.setFixedTime(new Date(simulatedNow));
+    await page.reload();
+    await page.waitForFunction(() => document.querySelector('#towerCurrentZ')?.textContent === '5.00°');
+    assert.equal(await page.locator('#towerBaselineLegend').isVisible(), true);
+    await page.locator('#towerDayPicker').fill('2026-12-10');
+    await page.waitForFunction(() => document.querySelector('#towerCurrentZ').textContent === '5.00°' &&
+      document.querySelector('#towerResultant').textContent === '—');
+    assert.equal(await page.locator('#towerBaselineLegend').isVisible(), false);
+    assert.equal(await page.locator('#towerVectorFallback').isVisible(), false);
+    await page.waitForFunction(() => window.orientationLabels.some(label => label.startsWith('From +Z ')));
+    await page.locator('[data-tower-period="month"]').click();
+    await page.locator('#towerMonthPicker').fill('2026-12');
+    assert.notEqual(await page.locator('#towerResultant').textContent(), '—');
+    await page.locator('[data-tower-period="custom"]').click();
+    await page.locator('#towerCustomEnd').fill('2026-12-19');
+    await page.locator('#towerCustomStart').fill('2026-12-10');
+    assert.equal(await page.locator('#towerCurrentZ').textContent(), '5.00°');
+    assert.notEqual(await page.locator('#towerResultant').textContent(), '—');
+    await page.locator('[data-tower-period="day"]').click();
+
+    const appendedDay = '2028-02-29';
+    sourceRows.push([appendedDay, '23:57:32', -179, 0, 179, 13.1]);
+    const savedProperties = { ...gas.properties };
+    backend.advance(4000);
+    await page.evaluate(() => { window.orientationLabels.length = 0; });
+    await page.locator('#towerDayPicker').fill(appendedDay);
+    await page.locator('#towerRefreshButton').click();
+    await page.waitForFunction(() => document.querySelector('#towerCurrentZ')?.textContent === '179.00°');
+    await page.waitForFunction(() => window.orientationLabels.some(label => label.startsWith('Physical tilt 179.00°')));
+    assert.equal(await page.locator('#towerResultant').textContent(), '179.00°');
+    assert.equal(await page.locator('#towerBaselineLegend').isVisible(), true);
+    const historyRange = { from: Date.parse(appendedDay + 'T00:00:00+07:00'), before: simulatedNow };
+    const history = await (await backend.request(towerId, 'operator', backendOrigin, { range: historyRange })).json();
+    assert.deepEqual(history.meta.range, historyRange);
+    assert.equal(history.data.length, 1);
+    assert.deepEqual(gas.properties, savedProperties);
+    assert.deepEqual(gas.propertyWrites, []);
     assert.deepEqual(errors, []);
-    console.log('BROWSER_SMOKE_OK: shared polling, Excel, tower management, 3D with and without baseline, history, Figure 11 workbook rows, baseline and threshold saves, desktop/mobile; source requests=' + calls.length);
+    console.log('BROWSER_SMOKE_OK: shared polling, Excel, tower management, 3D with and without baseline, history, Figure 11 workbook rows, baseline and threshold saves, desktop/mobile, Apps Script → Edge → canvas after append; source requests=' + calls.length);
   } catch (error) {
     console.error('BROWSER_DIAGNOSTICS', consoleErrors);
     console.error('BROWSER_PAGE', page?.url());

@@ -78,7 +78,7 @@ Authenticated Web Browser --(HTTPS POST)--> Supabase sensor-data Edge Function
 | `ALERT_INITIAL_Y` | With confirmed baseline | Node Pitch in degrees at baseline. | `3.28` |
 | `ALERT_INITIAL_Z` | No | Verified Node Structural Tilt at baseline, for display. | `3.28` |
 | `ALERT_BASELINE_EFFECTIVE_FROM` | For historical Physical Tilt | Verified start of the current baseline in Vietnam time. | `2026-10-07T08:30:00+07:00` |
-| `SENSOR_NODE_FIRMWARE_FROM:<Tower ID>` | For a verified current Node without a versioned catalog | Confirmed start of the Roll X, Folded Pitch Y, Spatial Tilt Z firmware. | `YYYY-MM-DDTHH:mm:ss+07:00` |
+| `SENSOR_NODE_FIRMWARE_FROM:<Tower ID>` | For a verified current Node, including a versioned catalog | Confirmed start of the Roll X, Folded Pitch Y, Spatial Tilt Z firmware. | `YYYY-MM-DDTHH:mm:ss+07:00` |
 | `SENSOR_SPATIAL_TILT_FROM` | For explicit legacy Z provenance | Verified time when the current Z convention started on TWR-01. | `2026-10-07T07:00:00+07:00` |
 | `SENSOR_COORDINATE_FROM` | No | Verified start of the current X/Y convention on TWR-01 if separate from Z. | `2026-10-07T07:00:00+07:00` |
 | `SENSOR_MEASUREMENT_PERIODS` | No | JSON array that replaces the default catalog. See [metadata and alert rules](INCLINATION_ALGORITHM.md#metadata-của-các-giai-đoạn-đo). | See [default catalog](../config/measurement-periods.json). |
@@ -219,7 +219,7 @@ Deploy the updated `Code.gs` as a new version of the Apps Script deployment that
 
 Add the same `SENSOR_MONITORING_WRITE_SECRET` to Apps Script **Script Properties** and to the Supabase project's **Edge Function Secrets**. Use a separate random value of at least 32 characters. Keep the existing telemetry and read secret in place. The write secret is server-side and is required in addition to the authenticated Supabase owner or operator session. Keep it out of browser files and the Master firmware.
 
-Set the verified firmware start in the tower’s backend catalog or in `SENSOR_NODE_FIRMWARE_FROM:<Tower ID>` for a tower without a versioned catalog. Use the installation record to set the date. Keep the paper archive and any previous firmware periods that apply.
+Set the verified firmware start in the tower’s backend catalog or in `SENSOR_NODE_FIRMWARE_FROM:<Tower ID>`. The source marker fills gaps in the chosen catalog without rewriting declared periods. Use the installation record to set the date. Keep the paper archive and any previous firmware periods that apply.
 
 Run **Calibrate** then **Set baseline** on the mounted Node. In **System Settings → MPU6050 Reference**, select its Tower, enter Initial X Roll, Initial Y Pitch and Initial Z Structural Tilt, and select **Save**. Enter **Baseline set at (UTC+7)** only when the confirmed time is known. The default reference starts in the next whole server second. Confirm that **Reload settings** and a fresh session both show the saved settings. The range query accepts millisecond timestamps as `range.from` (inclusive) and `range.before` (exclusive) and returns the applied bounds in `meta.range`.
 
@@ -235,3 +235,21 @@ Apps Script requires a verified X/Y convention and Structural Tilt Z for the thr
 - Keep `SENSOR_MONITORING_SETTINGS:<Tower ID>`, the monitoring write secret on both services, and the Apps Script email state and queue. Preserve configured thresholds unless an operator approves a change. Existing explicit values, including earlier defaults written into Script Properties, take precedence over the new code defaults.
 - Keep the verified historical catalogs `SENSOR_MEASUREMENT_PERIODS` and `SENSOR_MEASUREMENT_PERIODS:<Tower ID>`. Provide each active tower’s verified measurement period in Apps Script. In the catalog, use `yaw` for verified Yaw and `unknown` for unverified Z. An explicitly verified legacy X/Y or Z start on TWR-01 can still cover samples outside declared periods.
 - Dashboard history and settings support named towers with individual Sheets. The existing Master ingestion and Apps Script email trigger serve TWR-01. No firmware or telemetry routing change is required for this release.
+
+### Preview verified firmware coverage and roll back
+
+1. Identify the exact Sheet tab and earliest date confirmed to use the current Node convention. Use installation and calibration records. A measured angle or a date selected on the website cannot establish the firmware.
+2. Back up the values and note the presence or absence of these Script Properties in a secure location: `SENSOR_NODE_FIRMWARE_FROM:<Tower ID>`, `SENSOR_MEASUREMENT_PERIODS:<Tower ID>`, `SENSOR_MEASUREMENT_PERIODS`, `SENSOR_MONITORING_SETTINGS:<Tower ID>`, and the legacy coordinate, Spatial Z and baseline properties for TWR-01. Keep unrelated properties and secrets out of the export.
+3. Add the updated `google-apps-script/Code.gs` to the editor. Before publishing or setting the property, run a temporary editor wrapper with the confirmed Tower ID and ISO timestamp. The preview reads existing metadata and performs no writes or email actions.
+
+   ```javascript
+   function previewVerifiedFirmware() {
+     const result = previewMonitoringSource_("EXACT_TOWER_ID", "YYYY-MM-DDTHH:mm:ss+07:00");
+     console.log(JSON.stringify(result, null, 2));
+   }
+   ```
+
+4. Compare `beforePeriods` and `afterPeriods`. Resolve any `overlaps`, `invalidCatalog` or `invalidRevisions`. For each saved reference, compare `storedScope`, `beforeScope`, `afterScope` and `sameBaseline`. An older unprofiled reference may acquire the verified scope while retaining its original time and values. A confirmed legacy baseline with no recorded date is reported as `undatedLegacyBaseline`. Enter its confirmed date or establish a new baseline before replacing that tower’s legacy live configuration. A genuinely unknown history stays unavailable.
+5. Set or update `SENSOR_NODE_FIRMWARE_FROM:<Tower ID>` only after the preview matches the verified coverage. The same value can be applied again. Keep existing catalog and settings revision properties. The server resolves coverage from those records on every read and does not persist a migration or alter Sheet rows.
+6. Remove the temporary editor wrapper and update the **existing** Apps Script deployment through **Manage deployments → Edit → New version**. Confirm `tower-telemetry-v9-firmware-coverage` at its existing `/exec` URL. The current Supabase `sensor-data` release already passes this response contract through. If the project is on an earlier release, deploy the repository’s `supabase/functions/sensor-data/index.ts` to the same function and project. Refresh the selected Tower after the short read cache expires.
+7. To roll back the source declaration, restore the prior property value or remove the newly added property if it did not exist. To roll back code, select the prior Apps Script deployment version under the same URL. Recheck the preview and retain the backups. If baselines were saved against the new coverage after rollout, verify their scopes before rolling back. Keep those revisions and resolve the associated periods explicitly.
