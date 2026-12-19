@@ -65,7 +65,7 @@ const initialRows = [
     await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
     const origin = `http://127.0.0.1:${server.address().port}`;
     browser = await chromium.launch({ headless: true, executablePath: process.argv[3] || undefined });
-    const context = await browser.newContext({ viewport: { width: 1440, height: 1080 }, timezoneId: 'UTC' });
+    const context = await browser.newContext({ viewport: { width: 1440, height: 1080 }, timezoneId: 'UTC', locale: 'en-GB' });
     await context.addInitScript(() => {
       const fillText = CanvasRenderingContext2D.prototype.fillText;
       window.orientationLabels = [];
@@ -74,8 +74,8 @@ const initialRows = [
         return fillText.call(this, text, ...args);
       };
       localStorage.setItem('tower-monitor.tower-registry.v1', JSON.stringify({ version: 1, towers: [
-        { id: 'TWR-01', name: 'Trạm 1', location: 'Test', addedAt: '2026-10-07T00:00:00Z' },
-        { id: 'TWR-02', name: 'Trạm 2', location: 'Test', addedAt: '2026-10-07T00:00:01Z' }
+        { id: 'TWR-01', name: 'Tower 1', location: 'Test', addedAt: '2026-10-07T00:00:00Z' },
+        { id: 'TWR-02', name: 'Tower 2', location: 'Test', addedAt: '2026-10-07T00:00:01Z' }
       ] }));
     });
     let releaseInitial;
@@ -151,14 +151,23 @@ const initialRows = [
       getComputedStyle(element).gridTemplateColumns.split(' ').length), 5);
     await page.locator('[data-nav-target="Alerts"]').first().click();
     assert.equal(await page.locator('#alertsTableBody > tr:not(.alerts-detail-row)').count(), 1);
-    const timeFilter = page.getByRole('group', { name: 'Time period' });
+    const timeBar = page.locator('.alerts-time-filters');
+    const timeFilter = page.getByRole('group', { name: 'Alert date filters' });
+    const dateRange = page.getByRole('group', { name: 'Date Range' });
+    assert.equal(await timeBar.getByText('Time period', { exact: true }).count(), 0);
     const allDates = timeFilter.getByRole('radio', { name: 'All dates' });
     assert.equal(await allDates.isChecked(), true);
-    assert.equal(await page.locator('#alertsDay').isVisible(), false);
+    assert.equal(await dateRange.isVisible(), false);
     await allDates.focus();
     await allDates.press('ArrowRight');
     assert.equal(await timeFilter.getByRole('radio', { name: 'Day', exact: true }).isChecked(), true);
-    await page.locator('#alertsDay').fill('2026-10-07');
+    assert.equal(await dateRange.isVisible(), true);
+    const dayPicker = dateRange.getByLabel('Select alert date');
+    await dayPicker.fill('2026-10-07');
+    if (screenshots) {
+      await dayPicker.blur();
+      await timeBar.screenshot({ path: path.join(screenshots, 'alerts-date-range-desktop.png') });
+    }
     assert.equal(await page.locator('#alertsCriticalCount').textContent(), '1');
     assert.match(await page.locator('#alertsTableBody').textContent(), /10:08:30/);
     await timeFilter.getByRole('radio', { name: 'Month', exact: true }).check();
@@ -176,20 +185,16 @@ const initialRows = [
     await page.locator('#alertSortOrder').selectOption('oldest');
     await page.locator('#alertsTableBody .alert-view-button').first().click();
     assert.match(await page.locator('.alert-timeline').textContent(), /10:08:10.*Critical/);
-    const timeBar = page.locator('.alerts-time-filters');
-    if (screenshots) {
-      await timeBar.screenshot({ path: path.join(screenshots, 'alerts-time-desktop.png') });
-    }
     await page.setViewportSize({ width: 390, height: 844 });
     await page.waitForFunction(() => document.querySelector('#sidebar').getBoundingClientRect().right <= 1);
     assert.ok(await timeBar.evaluate(bar => bar.scrollWidth <= bar.clientWidth));
     assert.equal(await page.locator('#alertsStart').isVisible(), true);
     assert.equal(await page.locator('#alertsEnd').isVisible(), true);
     if (screenshots) {
-      await timeBar.screenshot({ path: path.join(screenshots, 'alerts-time-mobile.png') });
+      await timeBar.screenshot({ path: path.join(screenshots, 'alerts-date-range-mobile.png') });
     }
     await allDates.check();
-    assert.equal(await page.locator('#alertsStart').isVisible(), false);
+    assert.equal(await dateRange.isVisible(), false);
     await page.setViewportSize({ width: 1440, height: 1080 });
 
     await page.locator('[data-nav-target="List"]').first().click();

@@ -99,6 +99,7 @@ export class AlertsPage {
       typeFilter: byId("alertTypeFilter"),
       period: byId("alertsTimePeriod"),
       periodOptions: [...this.document.querySelectorAll('input[name="alerts-time-period"]')],
+      dateRange: byId("alertsDateRange"),
       day: byId("alertsDay"),
       month: byId("alertsMonth"),
       year: byId("alertsYear"),
@@ -341,8 +342,9 @@ export class AlertsPage {
       recent, source?.meta?.truncated);
     const readings = this.archive.readings(recent);
     const alerts = readings === recent ? this.alerts : this.service.derive(this.selectedTowerId, { ...source, readings }).alerts;
-    this.document.querySelectorAll("[data-alert-time]").forEach(label => {
-      label.hidden = label.dataset.alertTime !== time.period;
+    this.elements.dateRange.hidden = time.period === "all";
+    this.document.querySelectorAll("[data-alert-time]").forEach(picker => {
+      picker.hidden = picker.dataset.alertTime !== time.period;
     });
     if (this.elements.timeStatus) {
       const message = !range ? "Select a valid date interval."

@@ -11,7 +11,7 @@
   <link rel="stylesheet" href="./css/components.css?v=20260901.2" />
   <link rel="stylesheet" href="./css/dashboard.css?v=20260901.1" />
   <link rel="stylesheet" href="./css/list.css?v=20260824.6" />
-  <link rel="stylesheet" href="./css/alerts.css?v=20261220.13" />
+  <link rel="stylesheet" href="./css/alerts.css?v=20261220.14" />
   <link rel="stylesheet" href="./css/towers.css?v=20261220.3" />
   <link rel="stylesheet" href="./css/settings.css?v=20261220.10" />
 </head>
@@ -518,36 +518,32 @@
               </button>
             </div>
             <div class="alerts-time-filters">
-              <div class="alerts-time-heading">
-                <svg aria-hidden="true"><use href="#icon-calendar"></use></svg>
-                <div>
-                  <span id="alertsTimeLabel">Time period</span>
-                  <small id="alertsTimeZone">UTC+7</small>
-                </div>
-              </div>
-              <div class="alerts-period-options" id="alertsTimePeriod" role="group"
-                aria-labelledby="alertsTimeLabel" aria-describedby="alertsTimeZone">
+              <div class="alerts-period-options" id="alertsTimePeriod" role="group" aria-label="Alert date filters">
                 <label><input type="radio" name="alerts-time-period" value="all" checked /><span>All dates</span></label>
                 <label><input type="radio" name="alerts-time-period" value="day" /><span>Day</span></label>
                 <label><input type="radio" name="alerts-time-period" value="month" /><span>Month</span></label>
                 <label><input type="radio" name="alerts-time-period" value="year" /><span>Year</span></label>
                 <label><input type="radio" name="alerts-time-period" value="custom" /><span>Custom</span></label>
               </div>
-              <label class="alerts-time-field" data-alert-time="day" hidden>
-                <span>Date</span><input type="date" id="alertsDay" />
-              </label>
-              <label class="alerts-time-field" data-alert-time="month" hidden>
-                <span>Month</span><input type="month" id="alertsMonth" />
-              </label>
-              <label class="alerts-time-field" data-alert-time="year" hidden>
-                <span>Year</span><input type="number" id="alertsYear" min="1900" max="9998" step="1" />
-              </label>
-              <label class="alerts-time-field" data-alert-time="custom" hidden>
-                <span>From</span><input type="date" id="alertsStart" />
-              </label>
-              <label class="alerts-time-field" data-alert-time="custom" hidden>
-                <span>To</span><input type="date" id="alertsEnd" />
-              </label>
+              <div class="alerts-date-range" id="alertsDateRange" lang="en-GB" hidden>
+                <span id="alertsDateRangeLabel">Date Range</span>
+                <div class="alerts-date-picker" role="group" aria-labelledby="alertsDateRangeLabel" aria-description="Dates use UTC+7">
+                  <svg aria-hidden="true"><use href="#icon-calendar"></use></svg>
+                  <label class="alerts-time-field" data-alert-time="day" hidden>
+                    <span class="sr-only">Select alert date</span><input type="date" id="alertsDay" />
+                  </label>
+                  <label class="alerts-time-field" data-alert-time="month" hidden>
+                    <span class="sr-only">Select alert month</span><input type="month" id="alertsMonth" />
+                  </label>
+                  <label class="alerts-time-field" data-alert-time="year" hidden>
+                    <span class="sr-only">Select alert year</span><input type="number" id="alertsYear" min="1900" max="9998" step="1" />
+                  </label>
+                  <div class="alerts-custom-dates" data-alert-time="custom" hidden>
+                    <label class="alerts-time-field"><span>From</span><input type="date" id="alertsStart" /></label>
+                    <label class="alerts-time-field"><span>To</span><input type="date" id="alertsEnd" /></label>
+                  </div>
+                </div>
+              </div>
               <p id="alertsTimeStatus" role="status" hidden></p>
             </div>
 
@@ -769,6 +765,6 @@
     <span id="dashboardToastMessage"></span>
   </div>
 
-  <script type="module" src="./js/app.js?v=20261220.13"></script>
+  <script type="module" src="./js/app.js?v=20261220.14"></script>
 </body>
 </html>

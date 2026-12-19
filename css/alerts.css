@@ -267,8 +267,7 @@
   font-weight: 750;
 }
 
-.alerts-select-control select,
-.alerts-time-field input {
+.alerts-select-control select {
   width: 100%;
   height: 39px;
   padding: 0 30px 0 10px;
@@ -283,8 +282,7 @@
   cursor: pointer;
 }
 
-.alerts-select-control select:focus-visible,
-.alerts-time-field input:focus-visible {
+.alerts-select-control select:focus-visible {
   border-color: #8eb9ee;
   box-shadow: 0 0 0 3px rgba(31, 115, 237, 0.1);
 }
@@ -292,60 +290,27 @@
 .alerts-time-filters {
   display: flex;
   flex-wrap: wrap;
-  align-items: center;
-  gap: 10px 14px;
-  padding: 12px 22px;
-  border-bottom: 1px solid var(--border);
-  background: var(--surface-soft);
-}
-
-.alerts-time-heading {
-  display: flex;
-  align-items: center;
-  gap: 9px;
-  margin-right: 4px;
-  color: var(--text);
-  font-size: 0.75rem;
-  font-weight: 750;
-}
-
-.alerts-time-heading svg {
-  box-sizing: content-box;
-  width: 17px;
-  height: 17px;
-  padding: 8px;
-  border-radius: 9px;
-  color: var(--primary-strong);
-  background: var(--primary-soft);
-  fill: none;
-  stroke: currentColor;
-  stroke-width: 1.8;
-  stroke-linecap: round;
-  stroke-linejoin: round;
-}
-
-.alerts-time-heading small {
-  display: block;
-  margin-top: 2px;
-  color: var(--muted);
-  font-size: 0.65rem;
-  font-weight: 600;
+  align-items: end;
+  gap: 10px 15px;
+  padding: 14px 22px 0;
 }
 
 .alerts-period-options {
-  display: grid;
-  grid-template-columns: 1.3fr repeat(3, 1fr) 1.2fr;
-  gap: 3px;
+  display: flex;
+  overflow: hidden;
   max-width: 100%;
-  padding: 3px;
-  border: 1px solid var(--border);
+  border: 1px solid var(--border-strong);
   border-radius: 10px;
-  background: #edf2f8;
+  background: #fff;
 }
 
 .alerts-period-options label {
   position: relative;
-  min-width: 0;
+  flex: 1 1 auto;
+}
+
+.alerts-period-options label + label {
+  border-left: 1px solid var(--border);
 }
 
 .alerts-period-options input {
@@ -360,54 +325,105 @@
 
 .alerts-period-options span {
   display: grid;
-  min-height: 34px;
-  padding: 0 9px;
+  min-height: 41px;
+  padding: 0 13px;
   place-items: center;
-  border-radius: 7px;
-  color: #44566d;
-  font-size: 0.73rem;
-  font-weight: 700;
+  color: #52647c;
+  font-size: 0.7rem;
+  font-weight: 800;
   white-space: nowrap;
 }
 
 .alerts-period-options label:hover span {
-  background: #fff;
+  color: var(--primary-strong);
+  background: var(--surface-soft);
 }
 
 .alerts-period-options input:checked + span {
   color: #fff;
-  background: var(--primary-strong);
+  background: linear-gradient(135deg, #2782f1, #1465df);
 }
 
 .alerts-period-options input:focus-visible + span {
   outline: 2px solid var(--primary-strong);
-  outline-offset: 2px;
+  outline-offset: -4px;
+}
+
+.alerts-period-options input:checked:focus-visible + span {
+  outline-color: #fff;
+}
+
+.alerts-date-range {
+  display: grid;
+  flex: 1 1 260px;
+  gap: 5px;
+  min-width: 0;
+  color: #44566d;
+  font-size: 0.67rem;
+  font-weight: 750;
+}
+
+.alerts-date-picker {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+  min-height: 43px;
+  padding: 0 12px;
+  border: 1px solid var(--border-strong);
+  border-radius: 10px;
+  background: #fff;
+}
+
+.alerts-date-picker:focus-within {
+  border-color: #8eb9ee;
+  box-shadow: 0 0 0 3px rgba(31, 115, 237, 0.1);
+}
+
+.alerts-date-picker svg {
+  flex: 0 0 17px;
+  width: 17px;
+  height: 17px;
+  color: #52647c;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.8;
+  stroke-linecap: round;
+  stroke-linejoin: round;
 }
 
 .alerts-time-field {
   display: flex;
+  flex: 1 1 0;
   align-items: center;
   gap: 7px;
   min-width: 0;
-  color: var(--text);
-  font-size: 0.7rem;
-  font-weight: 700;
 }
 
 .alerts-time-field input {
-  width: 8rem;
+  width: 100%;
   min-width: 0;
-  max-width: 100%;
-  padding: 0 8px;
+  min-height: 39px;
+  padding: 0;
+  border: 0;
+  outline: 0;
+  color: var(--text-strong);
+  background: transparent;
+  font: inherit;
+  font-size: 0.75rem;
   color-scheme: light;
 }
 
-.alerts-time-field input[type="month"] {
-  width: 10.25rem;
+.alerts-custom-dates {
+  display: flex;
+  flex: 1;
+  gap: 10px;
+  min-width: 0;
 }
 
-.alerts-time-field input[type="number"] {
-  width: 5.75rem;
+.alerts-custom-dates label + label {
+  padding-left: 10px;
+  border-left: 1px solid var(--border);
 }
 
 .alerts-time-filters [hidden] {
@@ -925,18 +941,17 @@
   }
 
   .alerts-period-options span {
-    min-height: 38px;
     padding-inline: 4px;
   }
 
-  .alerts-time-field {
+  .alerts-custom-dates .alerts-time-field {
     display: grid;
-    flex: 1 1 120px;
-    gap: 4px;
+    gap: 0;
+    padding-top: 6px;
   }
 
-  .alerts-time-field input {
-    width: 100%;
+  .alerts-custom-dates input {
+    min-height: 32px;
   }
 
   .alerts-error-banner {
