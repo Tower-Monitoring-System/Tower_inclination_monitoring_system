@@ -434,14 +434,14 @@ const MonitoringSettings = (() => {
   function activeReferences(revisions) {
     const references = [];
     let superseded;
-    // A correction replaces one earlier occurrence of a start, even when a later correction reuses that date.
+    // Each correction or deletion skips one earlier occurrence of that start in the same period.
     for (let index = (revisions?.length ?? 0) - 1; index >= 0; index -= 1) {
       const change = revisions[index];
-      if (!change.baseline) continue;
-      if (!superseded?.delete(JSON.stringify([change.scope, referenceStart(change)]))) references.push(change);
-      if (change.baselineCorrectionOf !== undefined) {
+      if (change.baseline && !superseded?.delete(JSON.stringify([change.scope, referenceStart(change)]))) references.push(change);
+      const replaced = change.baselineRemovedFrom ?? change.baselineCorrectionOf;
+      if (replaced !== undefined) {
         if (!superseded) superseded = new Set();
-        superseded.add(JSON.stringify([change.scope, change.baselineCorrectionOf]));
+        superseded.add(JSON.stringify([change.scope, replaced]));
       }
     }
     return references;
@@ -482,9 +482,20 @@ const MonitoringSettings = (() => {
     const result = [];
     let previous = -1;
     for (const change of value) {
+      if (!Number.isSafeInteger(change?.effectiveFrom) || change.effectiveFrom < 0 || change.effectiveFrom < previous) return null;
+      if (Object.hasOwn(change, "baselineRemovedFrom")) {
+        const { effectiveFrom, scope, baselineRemovedFrom } = change;
+        if (!Number.isSafeInteger(baselineRemovedFrom) || baselineRemovedFrom < 0 || baselineRemovedFrom > effectiveFrom ||
+            change.towerId !== towerId || !parseScope(scope)?.length ||
+            Object.keys(change).some(key => !["effectiveFrom", "scope", "towerId", "baselineRemovedFrom"].includes(key))) return null;
+        const targets = activeReferences(result).filter(item => item.scope === scope && referenceStart(item) === baselineRemovedFrom);
+        if (targets.length !== 1 || !targets[0].measurementPeriod) return null;
+        previous = effectiveFrom;
+        result.push({ effectiveFrom, scope, towerId, baselineRemovedFrom });
+        continue;
+      }
       const edits = changes(change);
-      if (!edits || !Number.isSafeInteger(change.effectiveFrom) || change.effectiveFrom < 0 ||
-          change.effectiveFrom < previous || referenceStart(change) > change.effectiveFrom) return null;
+      if (!edits || referenceStart(change) > change.effectiveFrom) return null;
       let reference = {};
       if (edits.baseline) {
         const key = parseScope(change.scope);
@@ -556,6 +567,11 @@ const MonitoringSettings = (() => {
   }
 
   function writeChanges(input) {
+    if (input && Object.hasOwn(input, "removeBaselineFrom")) {
+      const from = input.removeBaselineFrom;
+      return Object.keys(input).length === 1 && Number.isSafeInteger(from) && from >= 0
+        ? { removeBaselineFrom: from } : null;
+    }
     if (!input || !Object.hasOwn(input, "period")) {
       const edits = changes(input);
       if (!edits || input.historicalBaseline === undefined) return edits;
@@ -2562,6 +2578,21 @@ function writeMonitoringSettings_(request, properties, towerId) {
 
     var effectiveFrom = Math.max(nextSettingsSecond_(), revisions.at(-1)?.effectiveFrom ?? 0);
     var monitoring = getInclinationConfig_(source, towerId);
+    if (settings.removeBaselineFrom !== undefined) {
+      var removedFrom = settings.removeBaselineFrom;
+      var removedScope = MeasurementPeriods.referenceScope(monitoring.measurementPeriods, towerId, removedFrom);
+      var appliesToTarget = item => item.scope === removedScope && MonitoringSettings.referenceStart(item) === removedFrom;
+      var target = MonitoringSettings.activeReferences(revisions).find(appliesToTarget);
+      var matches = MonitoringSettings.activeReferences(monitoring.settingsRevisions).filter(appliesToTarget);
+      if (monitoring.metadataEditor?.invalid || !target?.measurementPeriod || matches.length !== 1) {
+        return monitoringWriteError_("BASELINE_REMOVAL_CONFLICT", "The selected baseline is missing, protected, or ambiguous. Reload Baseline history before deleting.");
+      }
+      revisions.push({ effectiveFrom, towerId, scope: removedScope, baselineRemovedFrom: removedFrom });
+      if (!MonitoringSettings.revisions(revisions, towerId)) {
+        return monitoringWriteError_("BASELINE_REMOVAL_CONFLICT", "The baseline could not be removed from this history. Reload settings and try again.");
+      }
+      return saveMonitoringProperty_(properties, towerId, monitoringPropertyKey_(towerId), JSON.stringify(revisions));
+    }
     var referenceFrom = settings.baselineEffectiveFrom ?? effectiveFrom;
     var scope = MeasurementPeriods.referenceScope(monitoring.measurementPeriods, towerId, referenceFrom);
     var policy = MeasurementPeriods.selectedSettings(monitoring, referenceFrom, towerId).policy;

@@ -1,4 +1,4 @@
-import { MonitoringSettings } from "./monitoringSettings.js?v=20261220.24";
+import { MonitoringSettings } from "./monitoringSettings.js?v=20261220.25";
 import { GravityTilt } from "./gravityTilt.js?v=20261220.12";
 
 export const MeasurementPeriods = (() => {

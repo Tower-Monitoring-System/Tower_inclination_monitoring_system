@@ -41,14 +41,14 @@ const MonitoringSettings = (() => {
   function activeReferences(revisions: any) {
     const references = [];
     let superseded;
-    // A correction replaces one earlier occurrence of a start, even when a later correction reuses that date.
+    // Each correction or deletion skips one earlier occurrence of that start in the same period.
     for (let index = (revisions?.length ?? 0) - 1; index >= 0; index -= 1) {
       const change = revisions[index];
-      if (!change.baseline) continue;
-      if (!superseded?.delete(JSON.stringify([change.scope, referenceStart(change)]))) references.push(change);
-      if (change.baselineCorrectionOf !== undefined) {
+      if (change.baseline && !superseded?.delete(JSON.stringify([change.scope, referenceStart(change)]))) references.push(change);
+      const replaced = change.baselineRemovedFrom ?? change.baselineCorrectionOf;
+      if (replaced !== undefined) {
         if (!superseded) superseded = new Set();
-        superseded.add(JSON.stringify([change.scope, change.baselineCorrectionOf]));
+        superseded.add(JSON.stringify([change.scope, replaced]));
       }
     }
     return references;
@@ -89,9 +89,20 @@ const MonitoringSettings = (() => {
     const result = [];
     let previous = -1;
     for (const change of value) {
+      if (!Number.isSafeInteger(change?.effectiveFrom) || change.effectiveFrom < 0 || change.effectiveFrom < previous) return null;
+      if (Object.hasOwn(change, "baselineRemovedFrom")) {
+        const { effectiveFrom, scope, baselineRemovedFrom } = change;
+        if (!Number.isSafeInteger(baselineRemovedFrom) || baselineRemovedFrom < 0 || baselineRemovedFrom > effectiveFrom ||
+            change.towerId !== towerId || !parseScope(scope)?.length ||
+            Object.keys(change).some(key => !["effectiveFrom", "scope", "towerId", "baselineRemovedFrom"].includes(key))) return null;
+        const targets = activeReferences(result).filter(item => item.scope === scope && referenceStart(item) === baselineRemovedFrom);
+        if (targets.length !== 1 || !targets[0].measurementPeriod) return null;
+        previous = effectiveFrom;
+        result.push({ effectiveFrom, scope, towerId, baselineRemovedFrom });
+        continue;
+      }
       const edits = changes(change);
-      if (!edits || !Number.isSafeInteger(change.effectiveFrom) || change.effectiveFrom < 0 ||
-          change.effectiveFrom < previous || referenceStart(change) > change.effectiveFrom) return null;
+      if (!edits || referenceStart(change) > change.effectiveFrom) return null;
       let reference = {};
       if (edits.baseline) {
         const key = parseScope(change.scope);
@@ -163,6 +174,11 @@ const MonitoringSettings = (() => {
   }
 
   function writeChanges(input: any) {
+    if (input && Object.hasOwn(input, "removeBaselineFrom")) {
+      const from = input.removeBaselineFrom;
+      return Object.keys(input).length === 1 && Number.isSafeInteger(from) && from >= 0
+        ? { removeBaselineFrom: from } : null;
+    }
     if (!input || !Object.hasOwn(input, "period")) {
       const edits = changes(input);
       if (!edits || input.historicalBaseline === undefined) return edits;
@@ -493,10 +509,11 @@ Deno.serve(async (request) => {
     if (!towerId || !changes || typeof revision !== "number" || !Number.isSafeInteger(revision) || revision < 0) {
       return jsonResponse({ ok: false, error: "Select a tower and check the reference, thresholds or metadata fields before saving." }, 400, corsOrigin);
     }
-    if ("baselineEffectiveFrom" in changes && changes.baselineEffectiveFrom !== undefined) {
-      if (profile.role !== "owner") {
-        return jsonResponse({ ok: false, errorCode: "BASELINE_HISTORY_FORBIDDEN", error: "Only an administrator can save a historical baseline." }, 403, corsOrigin);
-      }
+    const datedBaseline = "baselineEffectiveFrom" in changes && changes.baselineEffectiveFrom !== undefined;
+    if ((datedBaseline || "removeBaselineFrom" in changes) && profile.role !== "owner") {
+      return jsonResponse({ ok: false, errorCode: "BASELINE_HISTORY_FORBIDDEN", error: "Only an administrator can change baseline history." }, 403, corsOrigin);
+    }
+    if (datedBaseline) {
       if (!("historicalBaseline" in changes && changes.historicalBaseline)) {
         return jsonResponse({ ok: false, errorCode: "BASELINE_EFFECTIVE_TIME", error: "Confirm the baseline values and effective time before saving." }, 400, corsOrigin);
       }
@@ -639,7 +656,7 @@ async function fetchSensorData(appsScriptUrl: string, sharedSecret: string, towe
         : "Sensor data source returned an invalid response.";
       const status = errorCode === "SHEET_NOT_FOUND" ? 404
         : ["INVALID_TOWER_ID", "INVALID_SETTINGS", "BASELINE_COORDINATE_REQUIRED", "BASELINE_PITCH_RANGE", "BASELINE_Z_CONVENTION", "BASELINE_EFFECTIVE_TIME", "INVALID_HISTORY_RANGE", "INVALID_METADATA", "METADATA_OVERLAP", "METADATA_BASELINE_CONFLICT"].includes(errorCode) ? 400
-        : errorCode === "SETTINGS_CONFLICT" ? 409
+        : ["SETTINGS_CONFLICT", "BASELINE_REMOVAL_CONFLICT"].includes(errorCode) ? 409
         : ["BUSY", "SETTINGS_UNAVAILABLE", "UNAUTHORIZED"].includes(errorCode) && update ? 503 : 502;
       return sensorDataResult({ ok: false, error: upstreamMessage, errorCode }, status);
     }

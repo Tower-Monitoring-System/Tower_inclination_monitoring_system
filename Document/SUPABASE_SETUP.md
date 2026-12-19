@@ -107,7 +107,7 @@ The repository contains two Edge Functions in `supabase/functions/`:
 
 ---
 
-The authorized history request accepts a named `towerId` and `range: { from, before }` in epoch milliseconds. Read pages use an inclusive start and an exclusive end in the underlying timestamps. The function verifies that Apps Script echoes the requested range and Tower. Only the usual latest-read snapshot uses the short shared cache. A monitoring write requires the current revision and an authorized Owner or Operator session. A write with an explicit `baselineEffectiveFrom` requires an Owner session and `historicalBaseline: { confirmed: true }`. Include `corrects` in that object to identify the original baseline effective time in epoch milliseconds.
+The authorized history request accepts a named `towerId` and `range: { from, before }` in epoch milliseconds. Read pages use an inclusive start and an exclusive end in the underlying timestamps. The function verifies that Apps Script echoes the requested range and Tower. Only the usual latest-read snapshot uses the short shared cache. A monitoring write requires the current revision and an authorized Owner or Operator session. A write with an explicit `baselineEffectiveFrom` requires an Owner session. Selecting Save sends `historicalBaseline: { confirmed: true }` and adds `corrects` for a time correction. Deleting a saved baseline also requires an Owner session and sends a standalone `changes: { removeBaselineFrom }` with the baseline start in epoch milliseconds.
 
 ### Step 5: Configure Frontend Client
 

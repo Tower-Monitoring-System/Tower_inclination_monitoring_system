@@ -466,6 +466,31 @@ test('historical baseline insertions and time corrections preserve neighbors, fi
   }))`, reopened.context));
   assert.deepEqual(physical, [null, 7, 7, 3, 3, null, null, 3]);
   assert.equal(confirmed(4, t(3), 3, t(4)).ok, true, 'a later correction can restore an earlier effective time');
+
+  const beforeDeletion = JSON.parse(h.properties[key]);
+  assert.equal(write(4, { removeBaselineFrom: t(7) }).errorCode, 'SETTINGS_CONFLICT');
+  assert.equal(write(5, { removeBaselineFrom: Date.parse('2026-09-08T14:03:33+07:00') }).errorCode,
+    'BASELINE_REMOVAL_CONFLICT', 'the catalog baseline is protected');
+  const removal = write(5, { removeBaselineFrom: t(7) });
+  assert.equal(removal.ok, true, removal.error);
+  const updated = JSON.parse(h.properties[key]);
+  assert.deepEqual(updated.slice(0, -1), beforeDeletion);
+  assert.equal(updated.at(-1).baselineRemovedFrom, t(7));
+  assert.deepEqual(removal.meta.monitoring.settings.baselineHistory.map(item => item.from).sort(), [t(3), t(13)]);
+  assert.equal(write(6, { removeBaselineFrom: t(7) }).errorCode, 'BASELINE_REMOVAL_CONFLICT', 'repeat delete does not remove another baseline');
+
+  const evaluateAt = (monitoring, timestamp) => {
+    Object.assign(h.context, { monitoring, timestamp, now });
+    const tilt = vm.runInContext('MeasurementPeriods.evaluate({ timestamp, x: 10, y: 0, z: 4 }, monitoring, now, "TWR-01").orientation.relativeTiltDegrees', h.context);
+    return tilt === null ? null : Math.round(tilt);
+  };
+  assert.equal(evaluateAt(removal.meta.monitoring, t(7)), 7, 'fall back to the preceding baseline in the same period');
+  const removeCorrection = write(6, { removeBaselineFrom: t(3) });
+  assert.equal(removeCorrection.ok, true, removeCorrection.error);
+  assert.equal(evaluateAt(removeCorrection.meta.monitoring, t(7)), null, 'a deleted correction cannot revive the original revision');
+  assert.equal(evaluateAt(removeCorrection.meta.monitoring, t(13)), 3, 'the next firmware period keeps its baseline');
+  assert.deepEqual(h.read().data, before.data);
+  assert.deepEqual(h.read().meta.monitoring.measurementPeriods, before.meta.monitoring.measurementPeriods);
 });
 
 test('bounded history queries page past 20000 rows, excluding future samples and retaining the last valid duplicate', () => {

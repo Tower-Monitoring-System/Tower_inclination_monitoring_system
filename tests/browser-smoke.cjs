@@ -383,7 +383,7 @@ async function assertStableTowerCharts(page) {
     assert.equal(await settings.getByText(/Advanced Settings|Measurement Metadata/).count(), 0);
     assert.equal(await settings.locator('#measurementMetadata, #saveMeasurementMetadata').count(), 0);
     assert.equal(await settings.locator('#baselineEffectiveTime').count(), 1);
-    assert.equal(await settings.locator('#baselineHistoryConfirmed').isVisible(), false);
+    assert.equal(await settings.locator('#baselineHistoryFields input[type="checkbox"]').count(), 0);
     const latestSample = settings.locator('#settingsCurrentValues');
     assert.equal(await latestSample.textContent(), '');
     assert.equal(await latestSample.isVisible(), false);
@@ -607,14 +607,10 @@ async function assertStableTowerCharts(page) {
     await page.locator('[data-nav-target="System settings"]').first().click();
     await page.locator('#reloadMonitoringSettings').click();
     await page.locator('#baselineEffectiveTime').fill('2026-10-07T10:00:00');
-    const beforeDatedWrite = settingsWrites.length;
-    await save.click();
-    assert.equal(settingsWrites.length, beforeDatedWrite);
-    assert.match(await page.locator('#monitoringSettingsStatus').textContent(), /Confirm the baseline/);
-    await page.locator('#baselineHistoryConfirmed').check();
     await save.click();
     await page.waitForFunction(() => document.querySelector('#monitoringSettingsStatus').textContent.includes('Settings saved for TWR-01'));
     assert.equal(settingsWrites.at(-1).changes.baselineEffectiveFrom, Date.parse('2026-10-07T10:00:00+07:00'));
+    assert.deepEqual(settingsWrites.at(-1).changes.historicalBaseline, { confirmed: true });
     await page.locator('#baselineSavedTime').waitFor({ state: 'visible' });
     await page.reload();
     await page.waitForFunction(() => document.querySelector('#towerCurrentX').textContent === '3.12°');
@@ -627,7 +623,6 @@ async function assertStableTowerCharts(page) {
     await page.locator('#baselineHistory').selectOption('0');
     assert.equal(await xReference.isDisabled(), true);
     await page.locator('#baselineEffectiveTime').fill('2026-10-07T09:59:00');
-    await page.locator('#baselineHistoryConfirmed').check();
     await save.click();
     await page.waitForFunction(() => document.querySelector('#monitoringSettingsStatus').textContent.includes('Settings saved for TWR-01'));
     assert.deepEqual(settingsWrites.at(-1).changes.historicalBaseline, {
@@ -726,7 +721,6 @@ async function assertStableTowerCharts(page) {
     await page.locator('[data-monitoring-value="baseline.y"]').fill('4');
     await page.locator('[data-monitoring-value="baseline.z"]').fill('5');
     await page.locator('#baselineEffectiveTime').fill('2026-12-10T08:00:00');
-    await page.locator('#baselineHistoryConfirmed').check();
     await save.click();
     await page.waitForFunction(() => document.querySelector('#monitoringSettingsStatus').textContent.includes('Settings saved for TWR-01'));
     if (screenshots) {
@@ -736,9 +730,8 @@ async function assertStableTowerCharts(page) {
     await page.locator('#towerDayPicker').fill('2026-12-10');
     await page.waitForFunction(() => document.querySelector('#towerResultant').textContent === '0.00°');
     await page.locator('[data-nav-target="System settings"]').first().click();
-    await page.locator('#baselineHistory').selectOption({ label: 'Correct 10/12/2026, 08:00:00 · verified-closed-build' });
+    await page.locator('#baselineHistory').selectOption({ label: '10/12/2026, 08:00:00' });
     await page.locator('#baselineEffectiveTime').fill('2026-12-10T08:20:00');
-    await page.locator('#baselineHistoryConfirmed').check();
     await save.click();
     await page.waitForFunction(() => document.querySelector('#monitoringSettingsStatus').textContent.includes('Settings saved for TWR-01'));
     const persisted = JSON.parse(gas.properties['SENSOR_MONITORING_SETTINGS:' + towerId]);
@@ -750,6 +743,28 @@ async function assertStableTowerCharts(page) {
       document.querySelector('#towerResultant').textContent === '—');
     await page.locator('#towerDayPicker').fill('2026-12-19');
     await page.waitForFunction(() => document.querySelector('#towerResultant').textContent === '5.00°');
+    await page.locator('[data-nav-target="System settings"]').first().click();
+    const historySelect = page.locator('#baselineHistory');
+    const correctedOption = '10/12/2026, 08:20:00';
+    await historySelect.selectOption({ label: correctedOption });
+    const deleteBaseline = page.getByRole('button', { name: 'Delete baseline', exact: true });
+    if (screenshots) {
+      await page.locator('[data-monitoring-editor]').screenshot({ path: path.join(screenshots, 'baseline-history-delete.png') });
+    }
+    page.once('dialog', dialog => dialog.dismiss());
+    await deleteBaseline.click();
+    assert.deepEqual(JSON.parse(gas.properties['SENSOR_MONITORING_SETTINGS:' + towerId]), persisted);
+    page.once('dialog', dialog => dialog.accept());
+    await deleteBaseline.click();
+    await page.waitForFunction(() => document.querySelector('#monitoringSettingsStatus').textContent === 'Baseline deleted for TWR-01.');
+    assert.equal(await historySelect.locator('option').filter({ hasText: correctedOption }).count(), 0);
+    const afterDeletion = JSON.parse(gas.properties['SENSOR_MONITORING_SETTINGS:' + towerId]);
+    assert.deepEqual(afterDeletion.slice(0, -1), persisted);
+    assert.equal(afterDeletion.at(-1).baselineRemovedFrom, Date.parse('2026-12-10T08:20:00+07:00'));
+    await page.locator('[data-nav-target="Towers"]').first().click();
+    await page.locator('#towerDayPicker').fill('2026-12-10');
+    await page.waitForFunction(() => document.querySelector('#towerCurrentZ').textContent === '5.00°' &&
+      document.querySelector('#towerResultant').textContent === '—');
     assert.deepEqual(errors, []);
     console.log('BROWSER_SMOKE_OK: shared polling, Excel, tower management, 3D with and without baseline, history, Figure 11 workbook rows, baseline and threshold saves, desktop/mobile, Apps Script → Edge → canvas after append; source requests=' + calls.length);
   } catch (error) {

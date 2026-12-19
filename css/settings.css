@@ -162,20 +162,23 @@
 
 .settings-baseline-history:not([hidden]) {
   display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 12px;
 }
 
-#baselineConfirmationField:not([hidden]) {
-  display: flex;
-  align-items: start;
-  gap: 8px;
-  color: #284263;
-  font-size: 0.72rem;
+.settings-baseline-delete {
+  grid-column: 1 / -1;
+  justify-self: end;
 }
 
-#baselineHistoryConfirmed {
-  flex: none;
-  margin-top: 2px;
+.settings-baseline-delete[hidden] {
+  display: none;
+}
+
+#baselineSavedTime {
+  margin: 0;
+  color: var(--muted);
+  font-size: 0.72rem;
 }
 
 .settings-field > input:focus,
@@ -198,10 +201,6 @@
   font-size: 0.56rem;
   font-weight: 650;
   line-height: 1.35;
-}
-
-#baselineEffectiveHelp {
-  color: var(--muted);
 }
 
 .settings-current-values {
@@ -634,6 +633,7 @@
 }
 
 @media (max-width: 520px) {
+  .settings-baseline-history:not([hidden]),
   .settings-battery-control,
   .settings-footer > div,
   .settings-confirm-dialog > div {

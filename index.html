@@ -13,7 +13,7 @@
   <link rel="stylesheet" href="./css/list.css?v=20261220.15" />
   <link rel="stylesheet" href="./css/alerts.css?v=20261220.16" />
   <link rel="stylesheet" href="./css/towers.css?v=20261220.21" />
-  <link rel="stylesheet" href="./css/settings.css?v=20261220.24" />
+  <link rel="stylesheet" href="./css/settings.css?v=20261220.25" />
 </head>
 <body class="dashboard-loading" data-page="dashboard">
   <a class="skip-link" href="#dashboardContent">Skip to dashboard content</a>
@@ -646,14 +646,10 @@
                     <select id="baselineHistory"><option value="">Add a baseline</option></select>
                   </label>
                   <label class="settings-field">
-                    <span>Baseline effective time (UTC+7)</span>
-                    <input type="datetime-local" id="baselineEffectiveTime" step="1" disabled aria-describedby="baselineEffectiveHelp" />
-                    <small id="baselineEffectiveHelp">Leave blank to apply a new baseline from the next second after saving. Select a saved baseline to correct its time.</small>
+                    <span>Effective time (UTC+7)</span>
+                    <input type="datetime-local" id="baselineEffectiveTime" step="1" disabled />
                   </label>
-                  <label id="baselineConfirmationField" hidden>
-                    <input type="checkbox" id="baselineHistoryConfirmed" />
-                    I verified the baseline and effective time against the Node or installation records.
-                  </label>
+                  <button type="button" class="settings-danger-button settings-baseline-delete" id="deleteBaseline" hidden disabled>Delete baseline</button>
                 </div>
                 <p id="baselineSavedTime" class="settings-help" hidden></p>
               </section>
@@ -794,6 +790,6 @@
     <span id="dashboardToastMessage"></span>
   </div>
 
-  <script type="module" src="./js/app.js?v=20261220.24"></script>
+  <script type="module" src="./js/app.js?v=20261220.25"></script>
 </body>
 </html>

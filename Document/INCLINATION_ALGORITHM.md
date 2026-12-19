@@ -36,9 +36,11 @@ Apps Script gửi `meta.monitoring.measurementPeriods` đã giới hạn theo To
 
 Chạy **Calibrate** rồi **Set baseline** trên Node đã lắp cố định. Chọn đúng Tower trong **System Settings → MPU6050 Reference**, nhập Initial X Roll, Initial Y Pitch và Initial Z Structural Tilt, rồi chọn **Save**. Baseline thông thường có hiệu lực từ giây kế tiếp theo đồng hồ Apps Script. Ngưỡng mới luôn theo thời điểm lưu ở máy chủ.
 
-Tài khoản **Owner** có thể nhập **Baseline effective time (UTC+7)** và xác nhận đã đối chiếu thông số và thời điểm với Node hoặc hồ sơ lắp đặt. Chọn **Add a baseline** để thêm một mốc. Chọn một baseline đã lưu trong **Baseline history** để sửa thời điểm và giữ các thông số của bản ghi đó. Initial Z có thể để trống nếu kỳ lịch sử chưa xác minh Z là Structural Tilt.
+Tài khoản **Owner** có thể lưu **Effective time (UTC+7)** dựa trên thông số và thời điểm đã đối chiếu với Node hoặc hồ sơ lắp đặt. Chọn **Add a baseline** để thêm một mốc. Chọn một mốc đã lưu trong **Baseline history** để sửa thời điểm và giữ các thông số của bản ghi đó. Initial Z có thể để trống nếu kỳ lịch sử chưa xác minh Z là Structural Tilt.
 
 Mốc khai báo phải nằm trong đúng kỳ firmware đã xác minh của Tower. Mốc hiệu chỉnh phải nằm trong kỳ gốc và không được trùng hay vượt qua mốc baseline khác. Bản ghi hiệu chỉnh được nối vào lịch sử và tham chiếu tới mốc cũ. Đối với mỗi mẫu, hệ thống dùng baseline có mốc hiệu lực gần nhất tại hoặc trước thời điểm đo trong cùng kỳ. Nếu chưa đến mốc đầu tiên, hệ thống dùng baseline đã xác nhận của danh mục nếu có. Kỳ tổng hợp lưu trữ có baseline của danh mục, gồm đợt thực nghiệm 66 giờ, được bảo vệ khi lưu từ Settings.
+
+Để loại một baseline đã lưu khỏi tính toán, chọn nó trong **Baseline history** rồi chọn **Delete baseline**. Hệ thống ghi lại thao tác xóa và giữ các bản ghi gốc. Mẫu bị ảnh hưởng dùng baseline còn hiệu lực trong đúng kỳ đo nếu có. Khi kỳ đo thiếu baseline phù hợp, Physical Tilt không khả dụng.
 
 Với tab đã xác nhận tất cả bản ghi ngoài các kỳ lịch sử khai báo đều có cùng quy ước MPU6050, chỉ cần một thuộc tính `SENSOR_TELEMETRY_SOURCE:<Tower ID>=node-folded-pitch-spatial-tilt`. Apps Script dùng quy ước nguồn để tính vector, Structural Tilt và Absolute Tilt cho các hàng chưa được phân loại. Các kỳ firmware khai báo được ưu tiên trong đúng phạm vi của chúng, kể cả kỳ ghi Yaw hoặc kỳ chưa xác minh. Bản ghi mới kế thừa quy ước của tab. Ngày hiệu lực và phạm vi baseline độc lập, chỉ dùng cho Physical Tilt và cảnh báo nghiêng.
 
