@@ -11,7 +11,7 @@
   <link rel="stylesheet" href="./css/components.css?v=20260901.2" />
   <link rel="stylesheet" href="./css/dashboard.css?v=20260901.1" />
   <link rel="stylesheet" href="./css/list.css?v=20260824.6" />
-  <link rel="stylesheet" href="./css/alerts.css?v=20260824.3" />
+  <link rel="stylesheet" href="./css/alerts.css?v=20261220.12" />
   <link rel="stylesheet" href="./css/towers.css?v=20261220.3" />
   <link rel="stylesheet" href="./css/settings.css?v=20261220.10" />
 </head>
@@ -316,9 +316,9 @@
                 </header>
                 <div class="tower-vector-layout">
                   <dl class="tower-axis-values">
-                    <div class="x"><dt>Avg X · Roll (°)</dt><dd id="towerVectorX">—</dd></div>
-                    <div class="y"><dt>Avg Y · Pitch (°)</dt><dd id="towerVectorY">—</dd></div>
-                    <div class="z"><dt>Avg Z · Structural (°)</dt><dd id="towerVectorZ">—</dd></div>
+                    <div class="x"><dt id="towerVectorLabelX">X · Roll (°)</dt><dd id="towerVectorX">—</dd></div>
+                    <div class="y"><dt id="towerVectorLabelY">Y · Pitch (°)</dt><dd id="towerVectorY">—</dd></div>
+                    <div class="z"><dt id="towerVectorLabelZ">Z · Structural (°)</dt><dd id="towerVectorZ">—</dd></div>
                     <div class="total"><dt>Physical tilt</dt><dd id="towerVectorResultant">—</dd></div>
                   </dl>
                   <div class="tower-canvas-wrap tower-vector-wrap">
@@ -461,15 +461,15 @@
             </article>
             <article class="alert-metric critical">
               <span class="alert-metric-icon"><svg aria-hidden="true"><use href="#icon-alert"></use></svg></span>
-              <div><p>Critical alerts</p><strong id="alertsCriticalCount">0</strong><small>Need immediate review</small></div>
+              <div><p>Critical alerts</p><strong id="alertsCriticalCount">0</strong><small>Reached Critical</small></div>
             </article>
             <article class="alert-metric battery">
               <span class="alert-metric-icon"><svg aria-hidden="true"><use href="#icon-battery"></use></svg></span>
-              <div><p>Battery alerts</p><strong id="alertsBatteryCount">0</strong><small>Currently active</small></div>
+              <div><p>Battery alerts</p><strong id="alertsBatteryCount">0</strong><small>In selected history</small></div>
             </article>
             <article class="alert-metric inclination">
               <span class="alert-metric-icon"><svg aria-hidden="true"><use href="#icon-chart"></use></svg></span>
-              <div><p>Inclination alerts</p><strong id="alertsInclinationCount">0</strong><small>Currently active</small></div>
+              <div><p>Inclination alerts</p><strong id="alertsInclinationCount">0</strong><small>In selected history</small></div>
             </article>
           </section>
 
@@ -477,6 +477,8 @@
             <div class="alerts-toolbar">
               <div class="alerts-toolbar-title">
                 <h2 id="alertsTableTitle">Alert history</h2>
+                <p>Events reconstructed from sensor readings.</p>
+                <p id="alertsLiveSummary">Live active alerts · 0</p>
               </div>
 
               <label class="tower-select-control alerts-tower-control" for="alertsTowerSelect">
@@ -514,6 +516,34 @@
                 <svg aria-hidden="true"><use href="#icon-refresh"></use></svg>
                 <span>Refresh</span>
               </button>
+            </div>
+            <div class="alerts-time-filters">
+              <label class="alerts-select-control">
+                <span>Time period</span>
+                <select id="alertsTimePeriod">
+                  <option value="all">All dates</option>
+                  <option value="day">Day</option>
+                  <option value="month">Month</option>
+                  <option value="year">Year</option>
+                  <option value="custom">Custom</option>
+                </select>
+              </label>
+              <label class="alerts-select-control" data-alert-time="day" hidden>
+                <span>Date (UTC+7)</span><input type="date" id="alertsDay" />
+              </label>
+              <label class="alerts-select-control" data-alert-time="month" hidden>
+                <span>Month (UTC+7)</span><input type="month" id="alertsMonth" />
+              </label>
+              <label class="alerts-select-control" data-alert-time="year" hidden>
+                <span>Year (UTC+7)</span><input type="number" id="alertsYear" min="1900" max="9998" step="1" />
+              </label>
+              <label class="alerts-select-control" data-alert-time="custom" hidden>
+                <span>From (UTC+7)</span><input type="date" id="alertsStart" />
+              </label>
+              <label class="alerts-select-control" data-alert-time="custom" hidden>
+                <span>To (UTC+7)</span><input type="date" id="alertsEnd" />
+              </label>
+              <p id="alertsTimeStatus" role="status" hidden></p>
             </div>
 
             <div class="alerts-error-banner" id="alertsErrorBanner" role="alert" hidden>
@@ -594,6 +624,12 @@
                     <input type="number" data-monitoring-value="baseline.z" step="any" disabled placeholder="Unavailable" />
                   </label>
                 </div>
+                <label class="settings-field">
+                  <span>Baseline set at (UTC+7, optional)</span>
+                  <input type="datetime-local" id="baselineEffectiveTime" step="1" disabled aria-describedby="baselineEffectiveHelp" />
+                  <small id="baselineEffectiveHelp">Enter the confirmed time from the Node, or leave blank to use the next second after saving.</small>
+                </label>
+                <p id="baselineSavedTime" class="settings-help" hidden></p>
               </section>
 
               <section class="settings-section settings-threshold-section" aria-labelledby="settingsTiltThresholdTitle">
@@ -626,7 +662,7 @@
                   <svg aria-hidden="true"><use href="#icon-refresh"></use></svg><span>Read current values</span>
                 </button>
                 <button class="secondary-button" id="reloadMonitoringSettings" type="button" disabled>Reload settings</button>
-                <button class="primary-button" id="saveMonitoringSettings" type="button" disabled>Save</button>
+                <button class="primary-button" id="saveMonitoringSettings" type="button" disabled>Save MPU6050 settings</button>
                 <p id="settingsCurrentValues" aria-live="polite"></p>
                 <p id="monitoringSettingsStatus" role="status"></p>
               </div>
@@ -728,6 +764,6 @@
     <span id="dashboardToastMessage"></span>
   </div>
 
-  <script type="module" src="./js/app.js?v=20261220.11"></script>
+  <script type="module" src="./js/app.js?v=20261220.12"></script>
 </body>
 </html>

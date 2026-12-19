@@ -97,13 +97,17 @@ The repository contains two Edge Functions in `supabase/functions/`:
   supabase secrets set GOOGLE_APPS_SCRIPT_SHARED_SECRET="YOUR_SHARED_SECRET_KEY"
   supabase secrets set SENSOR_DATA_ALLOWED_ORIGINS="http://localhost:8000,https://YOUR_DOMAIN.example"
   ```
+- Add `SENSOR_MONITORING_WRITE_SECRET` to the Edge Function secrets and the same-named Apps Script property to enable authorized Saves. Use a dedicated value of at least 32 characters, distinct from the shared read and telemetry secret.
+- Run `node scripts/build.cjs --check` and publish a new version of the existing Apps Script web app first. Deploy the Edge Function before publishing the static Website from that revision.
 - Deploy via CLI:
   ```bash
   supabase functions deploy sensor-data
   ```
-- Or via Supabase Dashboard: Create function `sensor-data`, paste [`supabase/functions/sensor-data/index.ts`](../supabase/functions/sensor-data/index.ts), and set the secrets under **Edge Functions > Secrets**.
+- Or via Supabase Dashboard: Create function `sensor-data`, paste [`supabase/functions/sensor-data/index.ts`](../supabase/functions/sensor-data/index.ts), and set the secrets under **Edge Functions > Secrets**. The generated settings validation is already embedded in that file.
 
 ---
+
+The authorized history request accepts a named `towerId` and `range: { from, before }` in epoch milliseconds. Read pages use an inclusive start and an exclusive end in the underlying timestamps. The function verifies that Apps Script echoes the requested range and Tower. Only the usual latest-read snapshot uses the short shared cache. A monitoring write requires the current revision as well as an authorized Owner or Operator session.
 
 ### Step 5: Configure Frontend Client
 

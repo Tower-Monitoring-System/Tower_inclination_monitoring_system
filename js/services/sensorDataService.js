@@ -1,9 +1,9 @@
-import { MeasurementPeriods } from "../logic/historyPeriods.js?v=20261220.10";
-import { MonitoringSettings } from "../logic/monitoringSettings.js?v=20261220.10";
-import { GravityTilt } from "../logic/gravityTilt.js?v=20261220.7";
-import { SENSOR_DATA_CONFIG } from "../core/config.js?v=20261220.7";
+import { MeasurementPeriods } from "../logic/historyPeriods.js?v=20261220.12";
+import { MonitoringSettings } from "../logic/monitoringSettings.js?v=20261220.12";
+import { GravityTilt } from "../logic/gravityTilt.js?v=20261220.12";
+import { SENSOR_DATA_CONFIG } from "../core/config.js?v=20261220.12";
 import { SUPABASE_CONFIG } from "../core/supabaseConfig.js";
-import { normalizeSensorListPayload } from "../logic/sensorDataProcessor.js?v=20261220.7";
+import { normalizeSensorListPayload } from "../logic/sensorDataProcessor.js?v=20261220.12";
 import { getSupabaseClient } from "./supabaseClient.js?v=20260901.1";
 
 export class SensorDataRequestError extends Error {
@@ -49,6 +49,7 @@ export class SensorDataService {
     if (!entry.promise) {
       this.clearTimer(entry);
       entry.controller = new AbortController();
+      const writeGeneration = entry.writeGeneration;
       entry.promise = this.performRequest(entry.controller, { towerId }).then(result => {
         if (this.destroyed) throw new DOMException("Service closed.", "AbortError");
         // Preserve unchanged arrays so derived alert/history caches stay valid.
@@ -57,15 +58,16 @@ export class SensorDataService {
           const next = result.readings[index];
           return ["date", "time", "x", "y", "z", "battery"].every(key => reading[key] === next[key]);
         });
-        const saved = entry.result?.meta.monitoring;
+        const saved = entry.monitoring;
         const incoming = result.meta.monitoring;
-        const newer = !incoming?.baselineConfigError && !incoming?.metadataEditor?.invalid &&
-          ((saved?.settings?.revision ?? 0) > (incoming?.settings?.revision ?? 0) ||
-            (saved?.metadataEditor?.revision ?? 0) > (incoming?.metadataEditor?.revision ?? 0));
+        const invalidIncoming = incoming?.baselineConfigError || incoming?.metadataEditor?.invalid;
+        const preserve = saved && ((incoming && !invalidIncoming && hasNewerRevision(saved, incoming)) ||
+          (writeGeneration !== entry.writeGeneration && (invalidIncoming || !incoming)));
+        entry.monitoring = preserve ? saved : incoming;
         entry.result = Object.freeze({
           ...result,
           readings: same ? previous : result.readings,
-          meta: newer ? Object.freeze({ ...result.meta, monitoring: saved }) : result.meta
+          meta: preserve ? Object.freeze({ ...result.meta, monitoring: saved }) : result.meta
         });
         entry.updatedAt = Date.now();
         entry.failures = 0;
@@ -89,12 +91,50 @@ export class SensorDataService {
     return this.waitForResult(entry.promise, options.signal);
   }
 
+  async fetchHistory(towerId, range, signal) {
+    const pages = [];
+    const invalidRows = [];
+    let before = Math.min(range.before, GravityTilt.plausibleThrough(Date.now()) + 1);
+    while (before > range.from) {
+      signal?.throwIfAborted();
+      const controller = new AbortController();
+      const abort = () => controller.abort(signal.reason);
+      signal?.addEventListener("abort", abort, { once: true });
+      try {
+        const requested = { from: range.from, before };
+        const page = await this.performRequest(controller, { towerId, range: requested });
+        if (page.meta.range?.from !== requested.from || page.meta.range?.before !== requested.before ||
+            page.readings.some(reading => reading.timestamp < range.from || reading.timestamp >= before)) {
+          throw new SensorDataRequestError("The sensor-data service did not confirm the requested history interval.");
+        }
+        pages.push(page);
+        invalidRows.push(...page.invalidRows);
+        if (!page.meta.truncated) break;
+        before = page.readings[0]?.timestamp;
+        if (!Number.isSafeInteger(before) || before <= range.from) {
+          throw new SensorDataRequestError("The sensor-data service returned an invalid history page.");
+        }
+      } finally {
+        signal?.removeEventListener("abort", abort);
+      }
+    }
+    const liveMeta = this.entries.get(towerId)?.result?.meta;
+    return Object.freeze({
+      readings: Object.freeze(pages.slice().reverse().flatMap(page => page.readings)),
+      invalidRows: Object.freeze(invalidRows),
+      meta: Object.freeze({ ...(pages[0]?.meta ?? liveMeta), monitoring: liveMeta ? liveMeta.monitoring : pages[0]?.meta.monitoring,
+        truncated: false })
+    });
+  }
+
   async saveMonitoringSettings(towerId, changes, revision) {
     const monitoring = await this.performRequest(new AbortController(), { towerId, write: { changes, revision } });
     if (this.destroyed) return monitoring;
-    const entry = this.entries.get(towerId);
-    if (entry?.result && (MonitoringSettings.writeRevision(entry.result.meta.monitoring, changes) ?? 0) <=
-        MonitoringSettings.writeRevision(monitoring, changes)) {
+    const entry = this.entryFor(towerId);
+    if (hasNewerRevision(entry.monitoring, monitoring)) return entry.monitoring;
+    entry.writeGeneration += 1;
+    entry.monitoring = monitoring;
+    if (entry.result) {
       entry.result = Object.freeze({
         ...entry.result,
         meta: Object.freeze({ ...entry.result.meta, monitoring })
@@ -107,7 +147,7 @@ export class SensorDataService {
 
   entryFor(towerId) {
     if (!this.entries.has(towerId)) {
-      this.entries.set(towerId, { result: null, updatedAt: 0, promise: null,
+      this.entries.set(towerId, { result: null, updatedAt: 0, promise: null, monitoring: null, writeGeneration: 0,
         controller: null, timer: null, failures: 0, error: null, listeners: new Set() });
     }
     return this.entries.get(towerId);
@@ -199,7 +239,7 @@ export class SensorDataService {
           },
           body: JSON.stringify(options.write
             ? { towerId: options.towerId, action: "write-monitoring", ...options.write }
-            : options.towerId ? { towerId: options.towerId } : {}),
+            : { ...(options.towerId ? { towerId: options.towerId } : {}), ...(options.range ? { range: options.range } : {}) }),
           cache: "no-store",
           signal: controller.signal
         }
@@ -232,6 +272,9 @@ export class SensorDataService {
         }
         return monitoring;
       }
+      if (options.towerId && payload?.meta?.towerId !== options.towerId) {
+        throw new SensorDataRequestError("The sensor-data response did not match the selected tower.");
+      }
       let normalized;
       try {
         normalized = normalizeSensorListPayload(payload, this.config.maximumRecords);
@@ -250,8 +293,8 @@ export class SensorDataService {
             : new Date().toISOString(),
           towerId: typeof payload?.meta?.towerId === "string" ? payload.meta.towerId : null,
           truncated: payload?.meta?.truncated === true,
-          monitoring: !options.towerId || payload?.meta?.towerId === options.towerId
-            ? readMonitoring(payload?.meta?.monitoring, payload?.meta?.towerId) : null
+          range: payload?.meta?.range,
+          monitoring: readMonitoring(payload?.meta?.monitoring, payload?.meta?.towerId)
         })
       });
     } catch (error) {
@@ -285,6 +328,11 @@ export class SensorDataService {
     });
     this.entries.clear();
   }
+}
+
+function hasNewerRevision(saved, incoming) {
+  return (saved?.settings?.revision ?? 0) > (incoming?.settings?.revision ?? 0) ||
+    (saved?.metadataEditor?.revision ?? 0) > (incoming?.metadataEditor?.revision ?? 0);
 }
 
 function readMonitoring(monitoring, towerId) {

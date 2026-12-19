@@ -1,38 +1,18 @@
-import { ALERT_CONFIG } from "../core/config.js?v=20261220.7";
+import { localIsoDate, MONITORING_DATE_TIME, monitoringRange } from "../logic/monitoringTime.js";
+import { HistoryRangeLoader } from "../services/historyRangeLoader.js";
+import { ALERT_CONFIG } from "../core/config.js?v=20261220.12";
 import { ALERT_SEVERITY, ALERT_STATUS, ALERT_TYPE } from "../core/constants.js?v=20261220.7";
 import {
   filterAndSortAlerts,
   paginateAlerts,
-  summarizeAlerts
-} from "../logic/alertProcessor.js?v=20261220.10";
+  summarizeAlerts,
+  summarizeAlertHistory
+} from "../logic/alertProcessor.js?v=20261220.12";
 import {
   NO_TOWERS_MESSAGE,
   renderTowerSelect,
   resolveSelectedTowerId
 } from "../logic/towerSelection.js";
-
-const EVENT_DATE_TIME_FORMATTER = new Intl.DateTimeFormat("en-US", {
-  timeZone: "Asia/Ho_Chi_Minh",
-  timeZone: "UTC",
-  year: "numeric",
-  month: "2-digit",
-  day: "2-digit",
-  hour: "2-digit",
-  minute: "2-digit",
-  second: "2-digit",
-  hourCycle: "h23"
-});
-
-const SYNC_DATE_TIME_FORMATTER = new Intl.DateTimeFormat("en-US", {
-  timeZone: "Asia/Ho_Chi_Minh",
-  year: "numeric",
-  month: "2-digit",
-  day: "2-digit",
-  hour: "2-digit",
-  minute: "2-digit",
-  second: "2-digit",
-  hourCycle: "h23"
-});
 
 function paginationItems(pageCount, currentPage) {
   if (pageCount <= 7) {
@@ -51,9 +31,8 @@ function paginationItems(pageCount, currentPage) {
   return items;
 }
 
-function formatDateTime(timestamp, formatter = EVENT_DATE_TIME_FORMATTER) {
-  const date = new Date(Number(timestamp));
-  return Number.isNaN(date.getTime()) ? "Unavailable" : formatter.format(date);
+function formatDateTime(timestamp) {
+  return Number.isFinite(timestamp) ? MONITORING_DATE_TIME.format(timestamp) : "Unavailable";
 }
 
 function typeLabel(type) {
@@ -90,6 +69,12 @@ export class AlertsPage {
     this.refreshPromise = null;
     this.requestSequence = 0;
     this.elements = this.collectElements();
+    this.archive = new HistoryRangeLoader(this.service.fetchHistory?.bind(this.service), () => this.render());
+    const today = localIsoDate();
+    for (const [key, value] of [["day", today], ["month", today.slice(0, 7)], ["year", today.slice(0, 4)],
+      ["startDate", today], ["endDate", today]]) {
+      if (this.elements[key]) this.elements[key].value = value;
+    }
 
     this.bindEvents();
     this.unsubscribeTowerRegistry = this.towerRegistry?.subscribe(
@@ -112,6 +97,14 @@ export class AlertsPage {
       batteryCount: byId("alertsBatteryCount"),
       inclinationCount: byId("alertsInclinationCount"),
       typeFilter: byId("alertTypeFilter"),
+      period: byId("alertsTimePeriod"),
+      day: byId("alertsDay"),
+      month: byId("alertsMonth"),
+      year: byId("alertsYear"),
+      startDate: byId("alertsStart"),
+      endDate: byId("alertsEnd"),
+      timeStatus: byId("alertsTimeStatus"),
+      liveSummary: byId("alertsLiveSummary"),
       sortOrder: byId("alertSortOrder"),
       refreshButton: byId("alertsRefreshButton"),
       errorBanner: byId("alertsErrorBanner"),
@@ -130,6 +123,9 @@ export class AlertsPage {
   }
 
   bindEvents() {
+    for (const key of ["period", "day", "month", "year", "startDate", "endDate"]) {
+      this.listen(this.elements[key], "change", () => this.resetFilteredView());
+    }
     this.listen(this.elements.towerSelect, "change", (event) => this.changeTower(event.target.value));
     this.listen(this.elements.typeFilter, "change", (event) => {
       this.type = event.target.value;
@@ -173,6 +169,7 @@ export class AlertsPage {
 
   close() {
     this.active = false;
+    this.archive.clear();
     if (this.monitorWhenInactive) {
       this.schedulePolling();
     } else {
@@ -231,6 +228,8 @@ export class AlertsPage {
   }
 
   resetTowerData() {
+    this.archive.clear();
+    this.source = null;
     this.unsubscribeReadings?.();
     this.clearPollingTimer();
     this.cancelRefresh();
@@ -252,12 +251,14 @@ export class AlertsPage {
 
   acceptAlerts(result) {
     this.alerts = result.alerts;
+    this.source = result.source;
     this.summary = result.summary || summarizeAlerts(this.alerts);
     this.onSummaryChange(this.summary);
     this.lastUpdatedAt = Date.parse(result.meta?.generatedAt) || Date.now();
   }
 
   async refresh({ automatic = false } = {}) {
+    if (!automatic && this.archive.error) this.archive.clear();
     if (!this.selectedTowerId) {
       this.clearPollingTimer();
       this.render();
@@ -328,11 +329,28 @@ export class AlertsPage {
   }
 
   getFilteredAlerts() {
-    return filterAndSortAlerts(this.alerts, {
-      type: this.type,
-      severity: this.severity,
-      sort: this.sort
+    const time = Object.fromEntries(["period", "day", "month", "year", "startDate", "endDate"]
+      .map(key => [key, this.elements[key]?.value]));
+    time.period ||= "all";
+    const range = monitoringRange(time);
+    const source = this.source;
+    const recent = source?.readings ?? [];
+    // Read the lead-in so an episode already active at the start of the filter keeps its original trigger.
+    this.archive.update(this.selectedTowerId, this.active && range ? { from: 0, before: range.before } : null,
+      recent, source?.meta?.truncated);
+    const readings = this.archive.readings(recent);
+    const alerts = readings === recent ? this.alerts : this.service.derive(this.selectedTowerId, { ...source, readings }).alerts;
+    this.document.querySelectorAll("[data-alert-time]").forEach(label => {
+      label.hidden = label.dataset.alertTime !== time.period;
     });
+    if (this.elements.timeStatus) {
+      const message = !range ? "Select a valid date interval."
+        : this.archive.controller ? "Loading earlier sensor readings…"
+        : this.archive.error ? "Some earlier readings could not be loaded." : "";
+      this.elements.timeStatus.textContent = message;
+      this.elements.timeStatus.hidden = !message;
+    }
+    return filterAndSortAlerts(alerts, { type: this.type, severity: this.severity, sort: this.sort, time });
   }
 
   render() {
@@ -347,18 +365,21 @@ export class AlertsPage {
     });
     this.elements.refreshButton.disabled = this.loading || !this.selectedTowerId;
     this.elements.refreshButton.classList.toggle("is-loading", this.loading);
-    this.renderSummary();
+    this.renderTable();
     this.renderSyncState();
     this.renderError();
-    this.renderTable();
     this.renderPollingStatus();
   }
 
-  renderSummary() {
-    this.elements.totalCount.textContent = String(this.summary.total);
-    this.elements.criticalCount.textContent = String(this.summary.critical);
-    this.elements.batteryCount.textContent = String(this.summary.battery);
-    this.elements.inclinationCount.textContent = String(this.summary.inclination);
+  renderSummary(filtered) {
+    const history = summarizeAlertHistory(filtered);
+    this.elements.totalCount.textContent = String(history.total);
+    this.elements.criticalCount.textContent = String(history.critical);
+    this.elements.batteryCount.textContent = String(history.battery);
+    this.elements.inclinationCount.textContent = String(history.inclination);
+    if (this.elements.liveSummary) {
+      this.elements.liveSummary.textContent = `Live active alerts · ${this.summary.battery + this.summary.inclination} · ${this.summary.critical} Critical`;
+    }
   }
 
   renderSyncState() {
@@ -374,16 +395,17 @@ export class AlertsPage {
     if (this.loading && !this.lastUpdatedAt) {
       this.elements.lastUpdated.textContent = "Synchronizing…";
     } else if (this.lastUpdatedAt) {
-      this.elements.lastUpdated.textContent = formatDateTime(this.lastUpdatedAt, SYNC_DATE_TIME_FORMATTER);
+      this.elements.lastUpdated.textContent = formatDateTime(this.lastUpdatedAt);
     } else {
       this.elements.lastUpdated.textContent = "Not yet";
     }
   }
 
   renderError() {
-    this.elements.errorBanner.hidden = !this.error || !this.selectedTowerId;
-    if (this.error) {
-      this.elements.errorMessage.textContent = this.error;
+    const error = this.error || this.archive.error;
+    this.elements.errorBanner.hidden = !error || !this.selectedTowerId;
+    if (error) {
+      this.elements.errorMessage.textContent = error;
     }
   }
 
@@ -419,6 +441,7 @@ export class AlertsPage {
 
   renderTable() {
     const filtered = this.getFilteredAlerts();
+    this.renderSummary(filtered);
     const pageData = paginateAlerts(filtered, this.currentPage, this.config.pageSize);
     this.currentPage = pageData.page;
 
@@ -444,16 +467,16 @@ export class AlertsPage {
       this.renderPagination(filtered.length, pageData);
       return;
     }
-    if (this.alerts.length === 0) {
+    if (this.alerts.length === 0 && filtered.length === 0 && !this.archive.controller) {
       this.elements.tableBody.replaceChildren(
-        this.createStateRow("empty", "No alerts detected", "All validated battery and inclination readings are within configured thresholds")
+        this.createStateRow("empty", "No alerts detected", "No threshold crossings were detected in the available readings.")
       );
       this.renderPagination(filtered.length, pageData);
       return;
     }
     if (filtered.length === 0) {
       this.elements.tableBody.replaceChildren(
-        this.createStateRow("empty", "No alerts match these filters", "Choose another type or severity to review alert history.")
+        this.createStateRow("empty", "No alerts match these filters", "Choose another date, type or severity to review alert history.")
       );
       this.renderPagination(filtered.length, pageData);
       return;
@@ -563,7 +586,15 @@ export class AlertsPage {
       wrapper.append(dt, dd);
       list.append(wrapper);
     });
-    cell.append(list);
+    const timeline = this.document.createElement("ol");
+    timeline.className = "alert-timeline";
+    for (const change of alert.transitions) {
+      const item = this.document.createElement("li");
+      const label = change.status === ALERT_STATUS.STALE ? "Stale" : change.severity;
+      item.textContent = `${formatDateTime(change.timestamp)} · ${label[0].toUpperCase() + label.slice(1)}`;
+      timeline.append(item);
+    }
+    cell.append(list, timeline);
     row.append(cell);
     return row;
   }

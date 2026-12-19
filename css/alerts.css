@@ -267,7 +267,8 @@
   font-weight: 750;
 }
 
-.alerts-select-control select {
+.alerts-select-control select,
+.alerts-time-filters input {
   width: 100%;
   height: 39px;
   padding: 0 30px 0 10px;
@@ -282,7 +283,8 @@
   cursor: pointer;
 }
 
-.alerts-select-control select:focus-visible {
+.alerts-select-control select:focus-visible,
+.alerts-time-filters input:focus-visible {
   border-color: #8eb9ee;
   box-shadow: 0 0 0 3px rgba(31, 115, 237, 0.1);
 }
@@ -823,4 +825,25 @@
   .alert-detail-grid {
     grid-template-columns: 1fr 1fr;
   }
+}
+
+.alerts-time-filters {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: end;
+  gap: 12px;
+  padding: 0 18px 14px;
+}
+
+.alerts-time-filters [hidden] {
+  display: none;
+}
+
+.alerts-time-filters input {
+  min-width: 8rem;
+}
+
+.alert-timeline {
+  margin: 10px 0 0;
+  padding-inline-start: 1.25rem;
 }

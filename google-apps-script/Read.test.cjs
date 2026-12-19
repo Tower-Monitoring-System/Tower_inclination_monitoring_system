@@ -342,6 +342,11 @@ test('server-verified Node dates bind one baseline save without browser confirma
   assert.deepEqual(h.propertyWrites, []);
 
   h.properties.SENSOR_SPATIAL_TILT_FROM = '2026-11-20T09:59:00+07:00';
+  h.properties['SENSOR_NODE_FIRMWARE_FROM:TWR-01'] = '2026-11-20T09:59:00+07:00';
+  const firmwareFrom = Date.parse(h.properties['SENSOR_NODE_FIRMWARE_FROM:TWR-01']);
+  const beforeSave = h.read().meta.monitoring;
+  assert.equal(beforeSave.measurementPeriods.at(-1).effectiveFrom, firmwareFrom);
+  assert.equal(beforeSave.settings.baseline, null);
   const saved = h.read({ ...request, changes });
   assert.equal(saved.ok, true);
   const key = 'SENSOR_MONITORING_SETTINGS:TWR-01';
@@ -349,10 +354,10 @@ test('server-verified Node dates bind one baseline save without browser confirma
   const [first] = saved.meta.monitoring.settingsRevisions;
   const from = first.effectiveFrom;
   assert.equal(from, Date.parse('2026-11-20T10:00:01+07:00'));
-  assert.equal(first.automaticPeriod, true);
+  assert.equal(first.automaticPeriod, undefined);
   assert.deepEqual(saved.meta.monitoring.settings.baseline, baseline);
   assert.deepEqual(saved.meta.monitoring.measurementPeriods, [paper, {
-    towerId: 'TWR-01', firmware: 'node-folded-pitch-spatial-tilt', effectiveFrom: from, effectiveThrough: null,
+    towerId: 'TWR-01', firmware: 'node-folded-pitch-spatial-tilt', effectiveFrom: firmwareFrom, effectiveThrough: null,
     coordinateConvention: 'roll-folded-pitch', zConvention: 'structural-tilt', aggregation: 'raw', baseline: null
   }]);
 
@@ -391,7 +396,7 @@ test('server-verified Node dates bind one baseline save without browser confirma
     aggregation: 'raw', effectiveFrom: future, effectiveThrough: null, closeOpenPeriod: true };
   const handover = h.read({ ...request, changes: { period: replacement } });
   assert.equal(handover.ok, true);
-  assert.equal(handover.meta.monitoring.measurementPeriods.at(-2).effectiveThrough, future - 1);
+  assert.equal(handover.meta.monitoring.measurementPeriods.at(-2).effectiveThrough, future - 1000);
   now = future + 400;
   const propertiesBefore = { ...h.properties };
   assert.equal(h.read({ ...request, revision: 2, changes }).errorCode, 'BASELINE_Z_CONVENTION');
@@ -415,4 +420,59 @@ test('server-verified Node dates bind one baseline save without browser confirma
   const latestReference = savedInVerifiedPeriod.meta.monitoring.settingsRevisions.at(-1);
   assert.equal(latestReference.measurementPeriod.firmware, 'verified-node');
   assert.equal(latestReference.automaticPeriod, undefined);
+});
+
+test('a confirmed baseline time is tied to an independently verified firmware period', () => {
+  const h = harness([sample(1)], headers, true);
+  const firmwareFrom = Date.parse('2026-12-18T00:00:00+07:00');
+  const baselineEffectiveFrom = Date.parse('2026-12-19T00:00:00+07:00');
+  const now = Date.parse('2026-12-19T23:59:00+07:00');
+  h.context.Date = class FixedDate extends Date { static now() { return now; } };
+  const writeToken = 'mock-dated-reference-write-secret-00000';
+  h.properties.SENSOR_MONITORING_WRITE_SECRET = writeToken;
+  h.properties['SENSOR_NODE_FIRMWARE_FROM:TWR-01'] = '2026-12-18T00:00:00+07:00';
+  const request = { token: 'secret', writeToken, towerId: 'TWR-01', action: 'write-monitoring', revision: 0 };
+  const baseline = { x: .08, y: .14, z: .16 };
+  const inclination = { x: .4, y: .4, relativeWarning: .4, relativeCritical: .8 };
+  const write = time => h.read({ ...request, changes: { baseline, baselineEffectiveFrom: time, inclination } });
+  assert.equal(write(firmwareFrom - 1000).ok, false);
+  assert.equal(write(now + 1000).errorCode, 'BASELINE_EFFECTIVE_TIME');
+  assert.equal(write(baselineEffectiveFrom).ok, true);
+  assert.equal(h.read({ ...request, revision: 1, changes: { baseline, baselineEffectiveFrom } }).errorCode, 'BASELINE_EFFECTIVE_TIME');
+  const reopened = harness([sample(1)], headers, true);
+  Object.assign(reopened.properties, h.properties);
+  reopened.context.Date = h.context.Date;
+  const { monitoring } = reopened.read().meta;
+  assert.deepEqual(monitoring.settings.baseline, baseline);
+  assert.equal(monitoring.settings.baselineEffectiveFrom, baselineEffectiveFrom);
+  assert.equal(monitoring.measurementPeriods.at(-1).effectiveFrom, firmwareFrom);
+  Object.assign(reopened.context, { monitoring, baselineEffectiveFrom, now });
+  const evaluated = JSON.parse(vm.runInContext(`JSON.stringify(
+    [baselineEffectiveFrom - 1000, baselineEffectiveFrom, now + 1000].map(timestamp => {
+      const { baseline, inclination } = MeasurementPeriods.selectedSettings(monitoring, timestamp, "TWR-01", now);
+      return { baseline: baseline ?? null, warning: inclination.relativeWarning };
+    }))`, reopened.context));
+  assert.deepEqual(evaluated, [
+    { baseline: null, warning: 0.30 }, { baseline, warning: 0.30 }, { baseline, warning: 0.40 }
+  ]);
+});
+
+test('bounded history queries page past 20000 rows, excluding future samples and retaining the last valid duplicate', () => {
+  const total = 20012;
+  const rows = Array.from({ length: total }, (_, index) => sample(index)).reverse();
+  rows.push(sample(1, 7), ['2035-01-01', '00:00:00', .2, .2, 0, 13]);
+  const h = harness(rows);
+  const start = Date.parse('2026-01-01T00:00:00+07:00');
+  const request = { token: 'secret', towerId: 'TWR-01' };
+  const first = h.read({ ...request, range: { from: start, before: start + total * 60_000 } });
+  assert.equal(first.meta.truncated, true);
+  assert.equal(first.data.length, 20000);
+  const before = Date.parse(first.data[0].Date + 'T' + first.data[0].Time + '+07:00');
+  const older = h.read({ ...request, range: { from: start, before } });
+  assert.equal(older.meta.truncated, false);
+  assert.equal(older.data.length, total - 20000);
+  assert.equal(older.data[1].X, 7);
+  assert.equal(older.data.at(-1).Time, '00:11:00');
+  assert.equal(h.read(request).data.at(-1).Date, first.data.at(-1).Date);
+  assert.equal(h.read({ ...request, range: { from: before, before } }).errorCode, 'INVALID_HISTORY_RANGE');
 });

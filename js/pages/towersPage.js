@@ -1,9 +1,11 @@
-import { createAlertConfiguration } from "../core/settingsDefaults.js?v=20261220.7";
+import { MONITORING_DATE_TIME, monitoringRange } from "../logic/monitoringTime.js";
+import { HistoryRangeLoader } from "../services/historyRangeLoader.js";
+import { createAlertConfiguration } from "../core/settingsDefaults.js?v=20261220.12";
 import { TowerTrendChart } from "../components/TowerTrendChart.js?v=20261220.7";
-import { TowerVectorChart } from "../components/TowerVectorChart.js?v=20261220.7";
-import { GravityTilt } from "../logic/gravityTilt.js?v=20261220.7";
-import { MeasurementPeriods } from "../logic/historyPeriods.js?v=20261220.10";
-import { TOWERS_CONFIG } from "../core/config.js?v=20261220.7";
+import { TowerVectorChart } from "../components/TowerVectorChart.js?v=20261220.12";
+import { GravityTilt } from "../logic/gravityTilt.js?v=20261220.12";
+import { MeasurementPeriods } from "../logic/historyPeriods.js?v=20261220.12";
+import { TOWERS_CONFIG } from "../core/config.js?v=20261220.12";
 import {
   createTowerViewModel,
   latestFreshTowerReading,
@@ -11,25 +13,22 @@ import {
   mergeTowerReadings,
   normalizeTowerReading,
   shiftLocalDate
-} from "../logic/towerMonitoringProcessor.js?v=20261220.10";
+} from "../logic/towerMonitoringProcessor.js?v=20261220.12";
 
 const STATUS_LABELS = Object.freeze({
   normal: "Stable",
   warning: "Warning",
-  alert: "Critical",
-  unavailable: "Baseline unavailable"
+  alert: "Critical"
 });
 
-const READING_TIME = new Intl.DateTimeFormat("en-US", {
-  timeZone: "Asia/Ho_Chi_Minh",
-  month: "short",
-  day: "2-digit",
-  year: "numeric",
-  hour: "2-digit",
-  minute: "2-digit",
-  second: "2-digit",
-  hourCycle: "h23"
-});
+const BASELINE_LABELS = {
+  "not-set": "Baseline not set",
+  "before-effective": "Baseline not yet effective",
+  undated: "Baseline date unavailable",
+  "metadata-incompatible": "Measurement metadata incompatible",
+  "configuration-error": "Baseline configuration error",
+  "sync-error": "Baseline sync unavailable"
+};
 
 export class TowersPage {
   constructor(options = {}) {
@@ -59,6 +58,7 @@ export class TowersPage {
     this.customEnd = this.day;
     this.filterTouched = false;
     this.active = false;
+    this.archive = new HistoryRangeLoader(this.historyService?.fetchHistory?.bind(this.historyService), () => this.render());
     this.refreshing = false;
     this.refreshPromise = null;
     this.elements = this.collectElements();
@@ -224,7 +224,8 @@ export class TowersPage {
       return;
     }
     const readings = this.historyByTower.get(this.selectedTowerId) || [];
-    const latest = readings.at(-1);
+    const now = Date.now();
+    const latest = readings.findLast(reading => GravityTilt.isPlausibleTimestamp(reading.timestamp, now));
     this.day = latest?.date || localIsoDate(latest?.timestamp || Date.now());
     this.month = this.day.slice(0, 7);
     this.customEnd = this.day;
@@ -280,6 +281,7 @@ export class TowersPage {
     if (!this.historyService || !towerId) {
       return Promise.resolve(null);
     }
+    if (!automatic && this.archive.error) this.archive.clear();
     if (this.historyRequest?.towerId === towerId) {
       return this.historyRequest.promise;
     }
@@ -362,8 +364,8 @@ export class TowersPage {
     if (!this.historyByTower.has(towerId) || this.lastHistoryResult?.towerId !== towerId || this.lastHistoryResult.readings !== result.readings) {
       this.historyInvalidRows.set(towerId, result.invalidRows?.length || 0);
       this.replaceHistoricalReadings(towerId, result.readings || []);
-      this.lastHistoryResult = { towerId, readings: result.readings };
     }
+    this.lastHistoryResult = { towerId, readings: result.readings, truncated: result.meta?.truncated === true };
     this.historyLoadedTowerIds.add(towerId);
     this.monitoringByTower.set(towerId, result.meta?.monitoring ?? null);
     this.followLatestDate();
@@ -426,6 +428,7 @@ export class TowersPage {
 
   close() {
     this.active = false;
+    this.archive.clear();
     this.cancelHistoryRequest();
   }
 
@@ -437,18 +440,29 @@ export class TowersPage {
     const station = this.currentStation();
     const readings = this.currentReadings();
     const filter = this.activeFilter();
+    const range = this.active ? monitoringRange(filter) : null;
+    // Include the preceding archived window when the filter begins within a paper period.
+    const archiveRange = range && { ...range, from: Math.max(0, range.from - MeasurementPeriods.archiveLookbackMs) };
+    const recent = this.lastHistoryResult;
+    this.archive.update(this.selectedTowerId, archiveRange, readings,
+      recent?.towerId === this.selectedTowerId && recent.truncated);
+    const combined = this.archive.readings(readings);
     const monitoring = this.getSelectedMonitoringConfiguration();
-    const configuration = this.settingsService?.getAlertConfiguration(monitoring)
-      ?? createAlertConfiguration(undefined, monitoring);
+    const viewMonitoring = monitoring ?? { metadataUnavailable: this.historyLoadedTowerIds.has(this.selectedTowerId) };
+    const configuration = this.settingsService?.getAlertConfiguration(viewMonitoring)
+      ?? createAlertConfiguration(undefined, viewMonitoring);
     const now = Date.now();
     const freshTimestamp = latestFreshTowerReading(readings, now)?.timestamp;
     const archiveRevision = MeasurementPeriods.archiveRevision(configuration.measurementPeriods, now);
-    const key = JSON.stringify([station, filter, configuration, freshTimestamp, archiveRevision]);
-    if (this.viewModelCache?.readings === readings && this.viewModelCache.key === key) {
+    const plausible = combined.findLast(reading => GravityTilt.isPlausibleTimestamp(reading.timestamp, now));
+    const legacyFreshStart = configuration.baseline && !Number.isFinite(configuration.baseline.effectiveFrom)
+      ? combined.find(reading => GravityTilt.isFresh(reading.timestamp, now))?.timestamp : null;
+    const key = JSON.stringify([station, filter, configuration, freshTimestamp, archiveRevision, plausible?.timestamp, legacyFreshStart]);
+    if (this.viewModelCache?.readings === combined && this.viewModelCache.key === key) {
       return this.viewModelCache.model;
     }
-    const model = createTowerViewModel(station, readings, { filter, configuration, now });
-    this.viewModelCache = { readings, key, model };
+    const model = createTowerViewModel(station, combined, { filter, configuration, now, liveReadings: readings });
+    this.viewModelCache = { readings: combined, key, model };
     return model;
   }
 
@@ -456,8 +470,8 @@ export class TowersPage {
     const stations = this.sortedStations();
     this.renderTowerOptions(stations);
     this.renderFilters();
-    this.renderError(stations.length);
     const viewModel = this.getViewModel();
+    this.renderError(stations.length);
     const filteredReadings = viewModel?.visibleReadings ?? [];
     this.renderMetrics(viewModel);
     this.renderReadingStatus(viewModel);
@@ -465,6 +479,7 @@ export class TowersPage {
     this.onMonitoringChange?.();
     const loading = Boolean(
       this.refreshing
+      || this.archive.controller
       || this.historyLoadingTowerId === this.selectedTowerId
       || (this.towerRegistry && !this.registryState.initialized)
     );
@@ -518,7 +533,7 @@ export class TowersPage {
       && this.currentReadings().length === 0
     );
     const message = this.registryState.error
-      || this.historyErrors.get(this.selectedTowerId)
+      || this.archive.error || this.historyErrors.get(this.selectedTowerId)
       || (invalidCount ? `${invalidCount} invalid sensor reading(s) were ignored.` : "")
       || (noReadings ? `Google Sheet ${this.selectedTowerId} contains no valid sensor readings.` : "")
       || "";
@@ -556,10 +571,9 @@ export class TowersPage {
   renderReadingStatus(viewModel) {
     const readingStatus = viewModel?.latest ? viewModel.readingStatus : null;
     const statusClass = readingStatus ?? "unavailable";
-    const label = viewModel?.baselineConfigError ? "Baseline configuration error"
-      : readingStatus === "unavailable" && viewModel.baselineVector
-      ? "Assessment unavailable"
-      : STATUS_LABELS[readingStatus] ?? "Unavailable";
+    const label = readingStatus === "unavailable"
+      ? BASELINE_LABELS[viewModel.baselineStatus] ?? "Assessment unavailable"
+      : STATUS_LABELS[readingStatus] ?? (this.historyErrors.has(this.selectedTowerId) ? "Baseline sync unavailable" : "Unavailable");
     this.elements.selectedStatus.className = `tower-status-badge ${statusClass}`;
     this.elements.assessment.className = `tower-tilt-assessment ${statusClass}`;
     this.elements.selectedStatus.textContent = label;
@@ -585,9 +599,13 @@ export class TowersPage {
     this.elements.absoluteTilt.textContent = showAbsolute ? `Absolute ${formatAngle(viewModel.absoluteTiltDegrees)}` : "";
     const count = latest?.averageSampleCount;
     const usesAverage = Boolean(count);
+    for (const [axis, quantity] of [["X", "Roll"], ["Y", "Pitch"], ["Z", "Structural"]]) {
+      const label = this.document.getElementById("towerVectorLabel" + axis);
+      if (label) label.textContent = `${usesAverage ? "Avg " : ""}${axis} · ${quantity} (°)`;
+    }
     const windowLabel = usesAverage ? ` · 3-sample window (${count}/3)` : " · Node sample";
     this.elements.lastReading.textContent = latest
-      ? `Latest sample ${READING_TIME.format(latest.timestamp)}${windowLabel}`
+      ? `Latest sample ${MONITORING_DATE_TIME.format(latest.timestamp)}${windowLabel}`
       : "No valid reading in this period";
     this.elements.orientationSource.textContent = usesAverage ? "current averaged orientation" : "current orientation";
     this.elements.baselineLegend.hidden = !viewModel?.baselineVector;

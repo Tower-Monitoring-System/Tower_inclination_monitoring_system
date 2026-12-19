@@ -1,10 +1,9 @@
 import { ALERT_STATUS } from "../core/constants.js?v=20261220.7";
-import { GravityTilt } from "../logic/gravityTilt.js?v=20261220.7";
-import { createAlertConfiguration } from "../core/settingsDefaults.js?v=20261220.7";
-import { ALERT_CONFIG } from "../core/config.js?v=20261220.7";
-import { createAlertsFromReadings, summarizeAlerts } from "../logic/alertProcessor.js?v=20261220.10";
+import { GravityTilt } from "../logic/gravityTilt.js?v=20261220.12";
+import { createAlertConfiguration } from "../core/settingsDefaults.js?v=20261220.12";
+import { createAlertsFromReadings, summarizeAlerts } from "../logic/alertProcessor.js?v=20261220.12";
 
-import { MeasurementPeriods } from "../logic/historyPeriods.js?v=20261220.10";
+import { MeasurementPeriods } from "../logic/historyPeriods.js?v=20261220.12";
 
 export class AlertService {
   constructor(sensorDataService, options = {}) {
@@ -12,9 +11,8 @@ export class AlertService {
       throw new TypeError("AlertService requires a SensorDataService instance.");
     }
     this.sensorDataService = sensorDataService;
-    this.config = options.sourceTowerId ? options : options.config || ALERT_CONFIG;
     this.settingsService = options.settingsService || null;
-    this.derived = new Map();
+    this.derived = new WeakMap();
   }
 
   async fetchAlerts(options = {}) {
@@ -26,29 +24,34 @@ export class AlertService {
     return this.derive(towerId, result);
   }
 
+  fetchHistory(towerId, range, signal) {
+    return this.sensorDataService.fetchHistory(towerId, range, signal);
+  }
+
   derive(towerId, result) {
     const monitoring = result.meta?.monitoring;
     const configuration = this.settingsService?.getAlertConfiguration(monitoring)
       ?? createAlertConfiguration(undefined, monitoring);
     const now = Date.now();
-    const settingsKey = JSON.stringify([configuration, MeasurementPeriods.archiveRevision(configuration.measurementPeriods, now)]);
-    const cached = this.derived.get(towerId);
-    const alerts = cached?.readings === result.readings && cached.settingsKey === settingsKey
-      ? cached.alerts : createAlertsFromReadings(result.readings, {
+    const plausible = result.readings.findLast(reading => GravityTilt.isPlausibleTimestamp(reading.timestamp, now));
+    const legacyFreshStart = configuration.baseline && !Number.isFinite(configuration.baseline.effectiveFrom)
+      ? result.readings.find(reading => GravityTilt.isFresh(reading.timestamp, now))?.timestamp : null;
+    const settingsKey = JSON.stringify([towerId, configuration,
+      MeasurementPeriods.archiveRevision(configuration.measurementPeriods, now), plausible?.timestamp, legacyFreshStart]);
+    const cached = this.derived.get(result.readings);
+    const alerts = cached?.settingsKey === settingsKey ? cached.alerts : createAlertsFromReadings(result.readings, {
       defaultTowerId: towerId,
-      maximumAlerts: this.config.maximumAlerts,
       now,
       configuration
     });
-    this.derived.delete(towerId);
-    this.derived.set(towerId, { readings: result.readings, settingsKey, alerts });
-    if (this.derived.size > 8) this.derived.delete(this.derived.keys().next().value);
+    this.derived.set(result.readings, { settingsKey, alerts });
     const datedAlerts = Object.freeze(alerts.map(alert => {
       if (alert.status !== ALERT_STATUS.ACTIVE || GravityTilt.isFresh(alert.updatedAt, now)) return alert;
-      return Object.freeze({ ...alert, status: ALERT_STATUS.STALE });
+      return Object.freeze({ ...alert, status: ALERT_STATUS.STALE, endedAt: GravityTilt.freshThrough(alert.updatedAt) });
     }));
     return Object.freeze({
       alerts: datedAlerts,
+      source: result,
       summary: summarizeAlerts(datedAlerts),
       invalidRows: result.invalidRows,
       meta: result.meta
@@ -62,6 +65,6 @@ export class AlertService {
   }
 
   destroy() {
-    this.derived.clear();
+    this.derived = new WeakMap();
   }
 }

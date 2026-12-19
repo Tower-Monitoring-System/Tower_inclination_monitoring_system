@@ -58,8 +58,33 @@ Thẻ ngày lấy mẫu hợp lệ cuối ngày. Ngày 11/09 có một phần c�
 ```sh
 node scripts/build.cjs
 node scripts/build.cjs --check
-node --test google-apps-script/Code.test.cjs google-apps-script/Read.test.cjs supabase/functions/sensor-data/index.test.cjs tests/sensorDataService.test.cjs tests/gravityTilt.test.cjs tests/paper-history.test.cjs tests/measurement-periods.test.cjs
+node --test tests/*.test.cjs google-apps-script/*.test.cjs supabase/functions/sensor-data/*.test.cjs
 node tests/browser-smoke.cjs [path-to-playwright] [path-to-chrome]
 ```
 
 Apps Script được chạy trong Node VM với Sheets và EmailJS mô phỏng. Supabase Edge handler được kiểm thử bằng runtime mô phỏng và yêu cầu từ trình duyệt được chặn bằng fixture. Xác minh tại site thật, cấu hình Script Properties của tháp, deployment Apps Script và Supabase nằm ngoài lần kiểm thử local này.
+
+## Baseline, lịch sử và Alerts Center
+
+Mốc so sánh `2e295be` đạt build, 102 unit/integration test và smoke test Chrome. Build và 110/110 unit/integration test đạt trên phiên bản này. Chrome smoke test đạt với viewport desktop và mobile, gồm bộ lọc Alerts, truy cập bản ghi trước cửa sổ mới nhất, lưu giờ baseline và đọc lại sau khi tải lại trang. Các bài hồi quy Hình 11 và trung bình 66 giờ tiếp tục đạt khi đọc workbook gốc.
+
+| Nguyên nhân | Sửa đổi và kiểm chứng |
+| --- | --- |
+| Lần lưu baseline đầu tiên có thể mở kỳ firmware từ chính thời điểm lưu. Giao diện dùng cùng một nhãn cho nhiều lý do thiếu Physical Tilt. | `historyPeriods.js`, `monitoringSettings.js`, `monitoringSettingsEditor.js`, `settingsDefaults.js` và `Code.gs` giữ riêng mốc firmware, mốc baseline và mốc lưu. Kiểm thử lưu, đọc lại từ một phiên khác, từ chối ngày tương lai, ngày trước firmware và mốc ghi đè baseline trước đó. |
+| Dữ liệu tương lai lọt vào đường xu hướng dù thẻ và Alerts loại mẫu đó. | `towerMonitoringProcessor.js`, `sensorDataProcessor.js`, `towersPage.js`, `TowerVectorChart.js` và `listPage.js` áp dụng cùng điều kiện timestamp, giữ dữ liệu Z thiếu ở trạng thái không có giá trị và phân biệt mẫu Node với cửa sổ trung bình của bài báo. |
+| 20.000 timestamp chỉ bao phủ phần gần nhất. | `Code.gs`, Edge Function `sensor-data`, `sensorDataService.js`, `towerHistoryService.js` và `historyRangeLoader.js` đọc các khoảng có cận thời gian và phân trang về trước. Kiểm thử trang liền kề, trùng timestamp, sai Tower và một phản hồi cũ đến sau khi lưu. |
+| Lọc bằng mức độ và thời điểm cập nhật cuối bỏ sót các lần leo thang trong sự kiện đã phục hồi. | `alertProcessor.js`, `alertService.js`, `alertsPage.js`, `index.html` và `alerts.css` hiển thị mốc chuyển mức, mức cao nhất, phạm vi thời gian và bộ đếm trực tiếp. Các ca kiểm thử vượt ranh giới ngày, tháng, năm theo UTC+7 và kiểm tra cảnh báo đã Resolved vẫn nằm trong lịch sử Critical. |
+
+Fixture [24 dòng Node ngày 19/12/2026](../tests/fixtures/node-2026-12-19.tsv) dùng baseline X = 0,08°, Y = 0,14°, Z = 0,16° có hiệu lực từ 00:00 UTC+7. Đồng hồ giả lập đặt sau mẫu cuối. Website và Apps Script cho kết quả giống nhau ở cả 24 mẫu.
+
+| Giờ UTC+7 | Z Node (°) | Physical Tilt (°) | Trạng thái |
+| --- | ---: | ---: | --- |
+| 00:00 | 0,16 | 0,000 | Stable |
+| 11:00 | 0,51 | 0,354 | Warning |
+| 14:00 | 0,75 | 0,594 | Warning |
+| 15:00 | 0,89 | 0,735 | Warning |
+| 16:00 | 1,00 | 0,849 | Critical |
+| 19:00 | 0,44 | 0,283 | Resolved / Stable |
+| 23:00 | 0,16 | 0,000 | Stable |
+
+Workbook có dữ liệu ngày 09, 10, 11 và 26/09 cùng ngày 02/10/2026. Ngày 02/09/2026 được kiểm tra bằng ca tổng hợp vì workbook không có dòng ngày đó. Tám ngày sinh từ seed cố định kiểm tra quy tắc áp dụng ngoài lịch thực nghiệm. Kết quả local dùng dữ liệu, đăng nhập, giao tiếp Sheets, Edge Function và EmailJS mô phỏng. Cấu hình firmware và xác nhận lưu trên dịch vụ đang vận hành thực hiện theo [hướng dẫn cập nhật](SENSOR_DATA_SETUP.md#release-checklist-for-baseline-and-alert-policy).

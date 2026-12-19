@@ -1,6 +1,7 @@
-import { GravityTilt } from "../logic/gravityTilt.js?v=20261220.7";
-import { MeasurementPeriods } from "../logic/historyPeriods.js?v=20261220.10";
-import { MonitoringSettings } from "../logic/monitoringSettings.js?v=20261220.10";
+import { localDateTime, MONITORING_DATE_TIME } from "../logic/monitoringTime.js";
+import { GravityTilt } from "../logic/gravityTilt.js?v=20261220.12";
+import { MeasurementPeriods } from "../logic/historyPeriods.js?v=20261220.12";
+import { MonitoringSettings } from "../logic/monitoringSettings.js?v=20261220.12";
 import { renderTowerSelect, resolveSelectedTowerId } from "../logic/towerSelection.js";
 
 export function latestReferenceSample({ readings, meta }, towerId, now = Date.now()) {
@@ -49,6 +50,8 @@ const sampleTime = new Intl.DateTimeFormat("en-GB", {
 export class MonitoringSettingsEditor {
   constructor(service, documentRef, signal) {
     this.service = service;
+    this.effectiveTime = documentRef.getElementById("baselineEffectiveTime");
+    this.savedTime = documentRef.getElementById("baselineSavedTime");
     this.fields = [...documentRef.querySelectorAll("[data-monitoring-value]")];
     this.document = documentRef;
     this.towerSelect = documentRef.getElementById("monitoringTower");
@@ -70,6 +73,11 @@ export class MonitoringSettingsEditor {
         this.updateControls();
       }, { signal });
     }
+    this.effectiveTime.addEventListener("input", () => {
+      this.dirty = Boolean(this.edits());
+      this.status.textContent = "";
+      this.updateControls();
+    }, { signal });
     this.saveButton.addEventListener("click", () => void this.save(), { signal });
     this.reloadButton.addEventListener("click", () => void this.reload(), { signal });
     this.readButton.addEventListener("click", () => void this.readCurrentTilt(), { signal });
@@ -116,13 +124,17 @@ export class MonitoringSettingsEditor {
 
   loadSnapshot(monitoring) {
     this.settings = monitoring?.settings ?? null;
+    this.effectiveTime.value = "";
+    this.savedTime.hidden = !Number.isFinite(this.settings?.baselineEffectiveFrom);
+    this.savedTime.textContent = this.savedTime.hidden ? "" :
+      `Saved baseline effective ${MONITORING_DATE_TIME.format(this.settings.baselineEffectiveFrom)} (UTC+7)`;
     for (const field of this.fields) {
       const [group, axis] = field.dataset.monitoringValue.split(".");
       field.value = (this.settings ?? monitoring)?.[group]?.[axis] ?? "";
     }
     this.status.textContent = monitoring?.baselineConfigError
       ? "Baseline configuration error. Restore the verified settings backup in Apps Script."
-      : this.settings?.writeEnabled ? ""
+      : this.settings?.writeEnabled ? this.settings.baselineBlocker ?? ""
         : "Editing is unavailable. Ask an administrator to check the monitoring write service, then reload settings.";
     this.updateControls();
   }
@@ -137,12 +149,21 @@ export class MonitoringSettingsEditor {
       (draft[group] ??= {})[axis] = value;
       if (value !== (this.settings[group]?.[axis] ?? null)) changedGroups.add(group);
     }
-    return changedGroups.size ? Object.fromEntries([...changedGroups].map(group => [group, draft[group]])) : null;
+    const explicitTime = this.effectiveTime.value;
+    if (explicitTime || this.effectiveTime.validity.badInput) changedGroups.add("baseline");
+    if (!changedGroups.size) return null;
+    const edits = Object.fromEntries([...changedGroups].map(group => [group, draft[group]]));
+    if (explicitTime || this.effectiveTime.validity.badInput) {
+      const [date, time] = explicitTime.split("T");
+      edits.baselineEffectiveFrom = localDateTime(date, time);
+    }
+    return edits;
   }
 
   updateControls() {
     const disabled = this.busy || !this.settings?.writeEnabled;
     for (const input of this.fields) input.disabled = disabled;
+    this.effectiveTime.disabled = disabled;
     this.saveButton.disabled = disabled || !this.dirty;
     this.reloadButton.disabled = this.busy || !this.towerId;
     this.readButton.disabled = this.busy || !this.towerId;
@@ -176,6 +197,11 @@ export class MonitoringSettingsEditor {
       this.status.textContent = "Enter Initial X and Y from −180° to 180° and Initial Z from 0° to 180° using Set baseline on the Node.";
       return;
     }
+    if (edits?.baselineEffectiveFrom !== undefined &&
+        (!Number.isFinite(edits.baselineEffectiveFrom) || edits.baselineEffectiveFrom > Date.now())) {
+      this.status.textContent = "Enter a confirmed baseline time at or before the current time (UTC+7).";
+      return;
+    }
     const changes = MonitoringSettings.changes(edits);
     if (!changes) {
       this.status.textContent = "Check the warning limits. Relative Critical must exceed Relative Warning.";
@@ -189,7 +215,7 @@ export class MonitoringSettingsEditor {
       this.dirty = false;
       this.readStatus.textContent = "";
       this.loadSnapshot(monitoring);
-      this.status.textContent = "Settings saved for " + this.towerId + ". They apply from the next second.";
+      this.status.textContent = "Settings saved for " + this.towerId + ".";
     } catch (error) {
       this.status.textContent = error.message;
     } finally {

@@ -3,9 +3,9 @@ import {
   DEFAULT_SYSTEM_SETTINGS,
   createAlertConfiguration,
   mergeSystemSettings
-} from "../core/settingsDefaults.js?v=20261220.7";
-import { validateSystemSettings } from "../logic/settingsValidation.js?v=20261220.7";
-import { Esp32SettingsAdapter } from "./esp32SettingsAdapter.js?v=20261220.7";
+} from "../core/settingsDefaults.js?v=20261220.12";
+import { validateSystemSettings } from "../logic/settingsValidation.js?v=20261220.12";
+import { Esp32SettingsAdapter } from "./esp32SettingsAdapter.js?v=20261220.12";
 import { SettingsRepository } from "./settingsRepository.js?v=20261220.7";
 
 export class SettingsValidationError extends Error {

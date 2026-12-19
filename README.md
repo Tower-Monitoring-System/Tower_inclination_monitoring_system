@@ -24,7 +24,7 @@ Utilizing long-range wireless communication (LoRa) and edge sensing nodes, the s
 ## Web Interface
 
 ### 1. Tower Monitoring
-Visualizes tilt trends over time and provides an interactive 3D vector orientation model displaying the exact physical deflection direction of the transmission tower.
+Shows X/Y trends and a 3D orientation from verified Roll and Pitch. The selected sample shows Structural Z when verified and Physical Tilt when its baseline is in effect. Archived paper measurements use the verified three-record window.
 
 ![Tower Monitoring](Document/Image/web_1.png)
 
@@ -38,14 +38,14 @@ Presents validated telemetry logs (Date, Time, $X, Y, Z$ angles, Battery voltage
 ---
 
 ### 3. Alerts Center
-Consolidates and tracks active and historical threshold-violation episodes. Accurately categorizes events by severity (**Critical**, **Warning**) and operational status (**Active**, **Resolved**).
+Filter reconstructed events by Day, Month, Year, Custom dates, Tower, type, and severity. Event details show transitions and peak severity. Live active counts appear alongside the history.
 
 ![Alerts Center](Document/Image/web_3.png)
 
 ---
 
 ### 4. System Settings & Tower Management
-Administrators can manage registered towers. System Settings shows the selected tower’s confirmed baseline and inclination thresholds from Apps Script. See the [inclination algorithm and baseline setup](Document/INCLINATION_ALGORITHM.md).
+After Calibrate and Set baseline on the mounted Node, enter its X/Y/Z reference in **System Settings** and select **Save MPU6050 settings**. A confirmed baseline time is optional. Apps Script stores the reference and thresholds for the selected tower. See the [inclination algorithm and baseline setup](Document/INCLINATION_ALGORITHM.md).
 
 ![System Settings](Document/Image/web_4.png)
 
@@ -67,3 +67,16 @@ Tower_inclination_monitoring_system/
 │   └── Image/                   # Web interface screenshots and hardware images
 └── assets/                      # Icons, logos, and visual assets
 ```
+
+## Build, verification, and deployment
+
+```sh
+node scripts/build.cjs
+node scripts/build.cjs --check
+node --test tests/*.test.cjs google-apps-script/*.test.cjs supabase/functions/sensor-data/*.test.cjs
+node tests/browser-smoke.cjs [path-to-playwright] [path-to-chrome]
+```
+
+Python 3 reads the checked-in workbook used by the regression suite. The browser smoke test uses a mock authenticated session, Sheets readings, and write responses.
+
+Publish a new version of the existing Apps Script deployment, deploy the generated Supabase `sensor-data` function, then publish the static Website from the same commit. The latest snapshot and each history page accept up to 20,000 unique timestamps. Date filters can retrieve earlier pages separately. All dates are in `Asia/Ho_Chi_Minh`. The deployment guides cover the verified firmware start and monitoring write secret. [Sensor data setup](Document/SENSOR_DATA_SETUP.md) · [Supabase setup](Document/SUPABASE_SETUP.md) · [Test report](Document/INCLINATION_TEST_REPORT.md)

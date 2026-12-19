@@ -82,6 +82,8 @@ const initialRows = [
     const initialGate = new Promise(resolve => { releaseInitial = resolve; });
     let rows = [...paperRows, ...initialRows];
     let fail = false;
+    let limitRecentHistory = false;
+    const historyRequests = [];
     const calls = [];
     const settingsWrites = [];
     let releaseReferenceRead;
@@ -111,10 +113,21 @@ const initialRows = [
         calls.push(towerId);
         if (calls.length === 1) await initialGate;
         if (releaseReferenceRead) await releaseReferenceRead;
-        const data = towerId === 'TWR-02' ? [{ Date: '2026-10-07', Time: '10:08:30', X: -3, Y: 4, Z: 5, Battery: 12.5 }] : rows;
+        let data = towerId === 'TWR-02' ? [{ Date: '2026-10-07', Time: '10:08:30', X: -3, Y: 4, Z: 5, Battery: 12.5 }] : rows;
+        const range = request.range;
+        if (range) {
+          historyRequests.push(range);
+          data = data.filter(row => {
+            const timestamp = Date.parse(row.Date + 'T' + row.Time + '+07:00');
+            return timestamp >= range.from && timestamp < range.before;
+          });
+        } else if (limitRecentHistory && towerId === 'TWR-01') {
+          data = data.filter(row => row.Date >= '2026-10-07');
+        }
         return route.fulfill({ status: fail ? 502 : 200, contentType: 'application/json', headers: { 'Access-Control-Allow-Origin': '*' },
           body: JSON.stringify(fail ? { ok: false, error: 'Sensor data source is unavailable.' }
-            : { ok: true, data, meta: { towerId, monitoring: towerId === "TWR-01" ? monitoring : otherMonitoring, generatedAt: new Date().toISOString() } }) });
+            : { ok: true, data, meta: { towerId, monitoring: towerId === "TWR-01" ? monitoring : otherMonitoring,
+              generatedAt: new Date().toISOString(), range, truncated: !range && limitRecentHistory && towerId === 'TWR-01' } }) });
       }
       // Fonts and unrelated CDNs are intentionally offline in this smoke run.
       return route.fulfill({ contentType: 'text/css', body: '' });
@@ -138,6 +151,26 @@ const initialRows = [
       getComputedStyle(element).gridTemplateColumns.split(' ').length), 5);
     await page.locator('[data-nav-target="Alerts"]').first().click();
     assert.equal(await page.locator('#alertsTableBody > tr:not(.alerts-detail-row)').count(), 1);
+    await page.locator('#alertsTimePeriod').selectOption('day');
+    await page.locator('#alertsDay').fill('2026-10-07');
+    assert.equal(await page.locator('#alertsCriticalCount').textContent(), '1');
+    assert.match(await page.locator('#alertsTableBody').textContent(), /10:08:30/);
+    await page.locator('#alertsTimePeriod').selectOption('month');
+    await page.locator('#alertsMonth').fill('2026-11');
+    assert.equal(await page.locator('#alertsTotalCount').textContent(), '0');
+    assert.match(await page.locator('#alertsLiveSummary').textContent(), /1 Critical/);
+    await page.locator('#alertsTimePeriod').selectOption('year');
+    await page.locator('#alertsYear').fill('2026');
+    await page.locator('[data-alert-severity="critical"]').click();
+    assert.equal(await page.locator('#alertsCriticalCount').textContent(), '1');
+    await page.locator('#alertsTimePeriod').selectOption('custom');
+    await page.locator('#alertsStart').fill('2026-10-07');
+    await page.locator('#alertsEnd').fill('2026-10-07');
+    await page.locator('#alertTypeFilter').selectOption('inclination');
+    await page.locator('#alertSortOrder').selectOption('oldest');
+    await page.locator('#alertsTableBody .alert-view-button').first().click();
+    assert.match(await page.locator('.alert-timeline').textContent(), /10:08:10.*Critical/);
+
     await page.locator('[data-nav-target="List"]').first().click();
     assert.equal(await page.locator('#sensorTableBody > tr').count(), 3);
     const downloadEvent = page.waitForEvent('download');
@@ -171,8 +204,8 @@ const initialRows = [
     await page.waitForFunction(() => window.orientationLabels.some(label => label.startsWith('From +Z ')));
     assert.ok(!await page.evaluate(() => window.orientationLabels.includes('Initial reference')));
     assert.equal(await page.locator('#towerBaselineLegend').isVisible(), false);
-    assert.equal(await page.locator('#towerSelectedStatus').textContent(), 'Baseline unavailable');
-    assert.equal(await page.locator('#towerTiltAssessment').textContent(), 'Baseline unavailable');
+    assert.equal(await page.locator('#towerSelectedStatus').textContent(), 'Baseline not set');
+    assert.equal(await page.locator('#towerTiltAssessment').textContent(), 'Baseline not set');
     assert.ok(!await page.locator('#towerVectorFallback').isVisible());
     if (screenshots) {
       await page.screenshot({ path: path.join(screenshots, 'tower-dashboard-no-baseline.png'), fullPage: true });
@@ -189,6 +222,7 @@ const initialRows = [
     const settings = page.locator('#settingsPage');
     assert.equal(await settings.getByText(/Advanced Settings|Measurement Metadata/).count(), 0);
     assert.equal(await settings.locator('#measurementMetadata, #saveMeasurementMetadata').count(), 0);
+    assert.equal(await settings.locator('#baselineEffectiveTime').count(), 1);
     assert.equal(await settings.locator('[data-monitoring-editor] input[type="checkbox"]').count(), 0);
     const latestSample = settings.locator('#settingsCurrentValues');
     assert.equal(await latestSample.textContent(), '');
@@ -208,7 +242,7 @@ const initialRows = [
     assert.equal(await read.getAttribute('aria-busy'), 'false');
     assert.ok(calls.length > callsBeforeRead);
     assert.equal(settingsWrites.length, 0);
-    const save = settings.getByRole('button', { name: 'Save', exact: true });
+    const save = settings.getByRole('button', { name: 'Save MPU6050 settings', exact: true });
     assert.equal(await save.getAttribute('id'), 'saveMonitoringSettings');
     const xReference = page.locator('[data-monitoring-value="baseline.x"]');
     const yReference = page.locator('[data-monitoring-value="baseline.y"]');
@@ -284,10 +318,13 @@ const initialRows = [
     await page.clock.setFixedTime(new Date("2026-10-07T12:00:00+07:00"));
     await page.locator('#towerRefreshButton').click();
     await page.locator('#towerLiveNote').waitFor({ state: 'visible' });
-    assert.equal(await page.locator('#towerSelectedStatus').textContent(), 'Baseline unavailable');
+    assert.equal(await page.locator('#towerSelectedStatus').textContent(), 'Baseline date unavailable');
     assert.equal(await page.locator('#towerCurrentX').textContent(), '3.12°');
     assert.equal(await page.locator('#towerResultant').textContent(), '—');
     assert.ok(!await page.locator('#towerVectorFallback').isVisible());
+    limitRecentHistory = true;
+    await page.locator('#towerRefreshButton').click();
+    await page.locator('#towerRefreshButton').waitFor({ state: 'visible' });
     for (const [day, pitch, z] of [['2026-09-09', '0.14°', '0.16°'], ['2026-09-10', '0.15°', '0.17°']]) {
       await page.locator('#towerDayPicker').fill(day);
       await page.waitForFunction(({ pitch, z }) => document.querySelector('#towerCurrentY').textContent === pitch
@@ -315,6 +352,12 @@ const initialRows = [
         await page.screenshot({ path: path.join(screenshots, day + '-paper-dashboard.png'), fullPage: true, animations: 'disabled' });
       }
     }
+    assert.ok(historyRequests.length >= 1, "the chart recovered paper rows beyond the latest snapshot");
+    await page.setViewportSize({ width: 1440, height: 1080 });
+    await page.locator('[data-nav-target="List"]').first().click();
+    await page.locator('#listDayPicker').fill('2026-09-09');
+    await page.waitForFunction(() => document.querySelector('#sensorTableBody').textContent.includes('09/09/2026'));
+    await page.locator('[data-nav-target="Towers"]').first().click();
     monitoring.baseline.effectiveFrom = Date.parse('2026-10-07T00:00:00+07:00');
     await page.locator('#towerDayPicker').fill('2026-10-07');
     await page.locator('#towerRefreshButton').click();
@@ -332,6 +375,22 @@ const initialRows = [
     await page.waitForFunction(() => document.querySelector('#towerSelectedStatus').textContent === 'Baseline configuration error');
     assert.notEqual(await page.locator('#towerCurrentX').textContent(), '—');
     assert.equal(await page.locator('#towerResultant').textContent(), '—');
+    monitoring.baselineConfigError = false;
+    await page.locator('[data-nav-target="System settings"]').first().click();
+    await page.locator('#reloadMonitoringSettings').click();
+    await page.locator('#baselineEffectiveTime').fill('2026-10-07T10:00:00');
+    await save.click();
+    await page.waitForFunction(() => document.querySelector('#monitoringSettingsStatus').textContent.includes('Settings saved for TWR-01'));
+    assert.equal(settingsWrites.at(-1).changes.baselineEffectiveFrom, Date.parse('2026-10-07T10:00:00+07:00'));
+    await page.locator('#baselineSavedTime').waitFor({ state: 'visible' });
+    await page.reload();
+    await page.waitForFunction(() => document.querySelector('#towerCurrentX').textContent === '3.12°');
+    await page.locator('[data-nav-target="System settings"]').first().click();
+    await page.locator('#settingsPage').waitFor({ state: 'visible' });
+    await page.locator('#monitoringTower').selectOption('TWR-01');
+    await page.locator('#baselineSavedTime').waitFor({ state: 'visible' });
+    assert.match(await page.locator('#baselineSavedTime').textContent(), /07\/10\/2026.*10:00:00/);
+    assert.equal(await xReference.inputValue(), '0.08');
     assert.deepEqual(errors, []);
     console.log('BROWSER_SMOKE_OK: shared polling, Excel, tower management, 3D with and without baseline, history, Figure 11 workbook rows, baseline and threshold saves, desktop/mobile; source requests=' + calls.length);
   } catch (error) {
@@ -340,6 +399,10 @@ const initialRows = [
     console.error('BROWSER_ERRORS', errors);
     console.error('BROWSER_STATE', await page?.evaluate(() => ({ ready: document.readyState,
       auth: document.documentElement.className, towerOptions: document.querySelector('#towerSelect')?.innerHTML,
+      settingsVisible: !document.querySelector('#settingsPage')?.hidden,
+      settingsTower: document.querySelector('#monitoringTower')?.value,
+      settingsStatus: document.querySelector('#monitoringSettingsStatus')?.textContent,
+      baselineSavedTime: document.querySelector('#baselineSavedTime')?.textContent,
       modules: [...document.querySelectorAll('script')].map(script => script.src) })));
     throw error;
   } finally {

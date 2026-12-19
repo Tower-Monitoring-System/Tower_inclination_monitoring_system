@@ -26,10 +26,8 @@ export const SENSOR_DATA_CONFIG = Object.freeze({
 });
 
 export const ALERT_CONFIG = Object.freeze({
-  sourceTowerId: "TWR-001",
   pageSize: 10,
-  pollingIntervalMs: SENSOR_DATA_CONFIG.pollingIntervalMs,
-  maximumAlerts: 5000
+  pollingIntervalMs: SENSOR_DATA_CONFIG.pollingIntervalMs
 });
 
 export const TOWERS_CONFIG = Object.freeze({

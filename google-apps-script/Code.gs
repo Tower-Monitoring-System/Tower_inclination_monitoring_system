@@ -111,14 +111,18 @@ const GravityTilt = (() => {
     const { components, relativeTiltDegrees } = measurement;
     const { x, y, relativeWarning, relativeCritical } = thresholds;
     const candidates = [
-      ["x", Math.abs(components?.x ?? 0), x, null],
-      ["y", Math.abs(components?.y ?? 0), y, null],
+      ["x", Math.abs(components?.x), x, null],
+      ["y", Math.abs(components?.y), y, null],
       ["relative", relativeTiltDegrees, relativeWarning, relativeCritical]
     ];
     const levels = {};
     let highest = null;
     let priority = -1;
     for (const [axis, value, threshold, criticalThreshold] of candidates) {
+      if (!Number.isFinite(value)) {
+        levels[axis] = "unavailable";
+        continue;
+      }
       // Per-axis limits are Warning only. Critical is decided by the relative vector angle.
       const severity = level(value, threshold, criticalThreshold);
       const rank = severity === "critical" ? 2 : severity === "warning" ? 1 : 0;
@@ -132,12 +136,20 @@ const GravityTilt = (() => {
     return { ...highest, components, levels };
   }
 
+  function freshThrough(timestamp) {
+    return timestamp + maximumAgeMs;
+  }
+
   function isFresh(timestamp, now) {
-    return isPlausibleTimestamp(timestamp, now) && now - timestamp <= maximumAgeMs;
+    return isPlausibleTimestamp(timestamp, now) && now <= freshThrough(timestamp);
+  }
+
+  function plausibleThrough(now) {
+    return now + futureToleranceMs;
   }
 
   function isPlausibleTimestamp(timestamp, now) {
-    return Number.isFinite(timestamp) && timestamp >= 0 && timestamp <= now + futureToleranceMs;
+    return Number.isFinite(timestamp) && timestamp >= 0 && timestamp <= plausibleThrough(now);
   }
 
   function structuralTiltAt(reading, effectiveFrom, now = Date.now(), effectiveThrough = null) {
@@ -152,7 +164,7 @@ const GravityTilt = (() => {
     return Date.parse(date + "T" + time + "+07:00");
   }
 
-  return Object.freeze({ defaults, hasAngles, isAngle, gravity, baselineAt, structuralTiltAt, referenceFrame, measure, measureVector, assess, isFresh, isPlausibleTimestamp, timestamp });
+  return Object.freeze({ defaults, hasAngles, isAngle, gravity, baselineAt, structuralTiltAt, referenceFrame, measure, measureVector, assess, isFresh, freshThrough, isPlausibleTimestamp, plausibleThrough, timestamp });
 })();
 // END GENERATED GRAVITY TILT
 
@@ -269,6 +281,21 @@ const MeasurementPeriods = (() => {
     const angles = coordinateReading(reading, convention);
     const baseline = coordinateReading(selectedBaseline, convention);
     const frame = GravityTilt.referenceFrame(baseline);
+    const revisions = configuration.settingsRevisions ?? [];
+    const knownReference = revisions.some(item => item.baseline) || Boolean(configuration.baseline);
+    const scope = referenceScope(configuration.measurementPeriods, towerId, reading.timestamp);
+    const scheduled = revisions.some(item => item.baseline && item.scope === scope &&
+      MonitoringSettings.referenceStart(item) > reading.timestamp) ||
+      (Number.isFinite(configuration.baseline?.effectiveFrom) && configuration.baseline.effectiveFrom > reading.timestamp);
+    const baselineStatus = configuration.baselineConfigError ? "configuration-error"
+      : configuration.metadataUnavailable ? "sync-error"
+      : !angles ? "metadata-incompatible"
+      : frame ? "available"
+      : scheduled ? "before-effective"
+      : configuration.baseline && !Number.isFinite(configuration.baseline.effectiveFrom) && !GravityTilt.isFresh(reading.timestamp, now)
+        ? "undated"
+      : knownReference ? "metadata-incompatible"
+      : "not-set";
     const currentVector = GravityTilt.gravity(angles);
     const orientation = GravityTilt.measureVector(currentVector, frame);
     return {
@@ -276,9 +303,10 @@ const MeasurementPeriods = (() => {
       orientation,
       currentVector,
       baselineVector: frame?.vertical ?? null,
+      baselineStatus,
       referenceKey: baseline ? JSON.stringify([
-        referenceScope(configuration.measurementPeriods, towerId, reading.timestamp),
-        reference?.effectiveFrom ?? selectedBaseline.effectiveFrom ?? null, baseline.x, baseline.y
+        scope, reference ? MonitoringSettings.referenceStart(reference) : selectedBaseline.effectiveFrom ?? null,
+        baseline.x, baseline.y
       ]) : null,
       assessment: inclination ? GravityTilt.assess(orientation, inclination) : null,
       structuralTiltDegrees: policy.zConvention === structural
@@ -340,7 +368,7 @@ const MeasurementPeriods = (() => {
     });
   }
 
-  return Object.freeze({ normalize, evaluate, referenceScope, hasOverlappingPeriods, selectedSettings, archiveRevision, projectHistoricalReadings });
+  return Object.freeze({ archiveLookbackMs: (windowSize - 1) * maximumGapMs, normalize, evaluate, referenceScope, hasOverlappingPeriods, selectedSettings, archiveRevision, projectHistoricalReadings });
 })();
 // END GENERATED MEASUREMENT METADATA
 
@@ -391,7 +419,15 @@ const MonitoringSettings = (() => {
     const reference = input.baseline === undefined ? undefined : baseline(input.baseline);
     const limits = input.inclination === undefined ? undefined : inclination(input.inclination);
     if (reference === null || limits === null || (!reference && !limits)) return null;
-    return { ...(reference ? { baseline: reference } : {}), ...(limits ? { inclination: limits } : {}) };
+    const baselineEffectiveFrom = input.baselineEffectiveFrom;
+    if (baselineEffectiveFrom !== undefined && (!reference || !Number.isSafeInteger(baselineEffectiveFrom) ||
+        baselineEffectiveFrom < 0 || baselineEffectiveFrom % 1000 !== 0)) return null;
+    return { ...(reference ? { baseline: reference } : {}), ...(limits ? { inclination: limits } : {}),
+      ...(baselineEffectiveFrom === undefined ? {} : { baselineEffectiveFrom }) };
+  }
+
+  function referenceStart(change) {
+    return change.baselineEffectiveFrom ?? change.effectiveFrom;
   }
 
   function parseScope(scope) {
@@ -416,9 +452,9 @@ const MonitoringSettings = (() => {
         (coordinateConvention === "roll-principal-pitch" && Math.abs(change.baseline.y) > 90)) return null;
     if (!key.length) return measurementPeriod === null ? { towerId, coordinateConvention, measurementPeriod: null } : null;
     if (measurementPeriod?.firmware !== key[0] || coordinateConvention !== key[1] ||
-        measurementPeriod?.effectiveFrom !== key[2] || change.effectiveFrom < key[2]) return null;
+        measurementPeriod?.effectiveFrom !== key[2] || referenceStart(change) < key[2]) return null;
     const end = measurementPeriod.effectiveThrough;
-    if (end !== null && (!Number.isSafeInteger(end) || end < change.effectiveFrom)) return null;
+    if (end !== null && (!Number.isSafeInteger(end) || end < referenceStart(change))) return null;
     return { towerId, coordinateConvention, measurementPeriod: {
       firmware: key[0], effectiveFrom: key[2], effectiveThrough: end
     } };
@@ -431,11 +467,11 @@ const MonitoringSettings = (() => {
     for (const change of value) {
       const edits = changes(change);
       if (!edits || !Number.isSafeInteger(change.effectiveFrom) || change.effectiveFrom < 0 ||
-          change.effectiveFrom < previous) return null;
+          change.effectiveFrom < previous || referenceStart(change) > change.effectiveFrom) return null;
       let reference = {};
       if (edits.baseline) {
         const key = parseScope(change.scope);
-        if (!key || (key.length && (change.effectiveFrom < key[2] ||
+        if (!key || (key.length && (referenceStart(change) < key[2] ||
             (key[1] === "roll-principal-pitch" && Math.abs(edits.baseline.y) > 90)))) return null;
         const savedBinding = binding(change, towerId, key);
         if (!savedBinding) return null;
@@ -461,10 +497,9 @@ const MonitoringSettings = (() => {
     let limits;
     for (let index = (revisions?.length ?? 0) - 1; index >= 0; index -= 1) {
       const change = revisions[index];
-      if (change.effectiveFrom > timestamp) continue;
-      if (!reference && change.baseline && change.scope === scope &&
+      if (!reference && change.baseline && referenceStart(change) <= timestamp && change.scope === scope &&
           !(Number.isFinite(change.measurementPeriod?.effectiveThrough) && change.measurementPeriod.effectiveThrough < timestamp)) reference = change;
-      if (!limits && change.inclination) limits = change.inclination;
+      if (!limits && change.inclination && change.effectiveFrom <= timestamp) limits = change.inclination;
       if (reference && limits) break;
     }
     return { reference, limits };
@@ -488,7 +523,7 @@ const MonitoringSettings = (() => {
 
   function writeChanges(input) {
     if (!input || !Object.hasOwn(input, "period")) return changes(input);
-    if (Object.hasOwn(input, "baseline") || Object.hasOwn(input, "inclination")) return null;
+    if (["baseline", "baselineEffectiveFrom", "inclination"].some(key => Object.hasOwn(input, key))) return null;
     const period = periodChange(input.period);
     return period ? { period } : null;
   }
@@ -506,11 +541,13 @@ const MonitoringSettings = (() => {
     if (!Number.isSafeInteger(value?.revision) || value.revision < 0 || typeof value.writeEnabled !== "boolean") return null;
     return { revision: value.revision, writeEnabled: value.writeEnabled,
       baseline: baseline(value.baseline), inclination: inclination(value.inclination),
+      ...(Number.isSafeInteger(value.baselineEffectiveFrom) && value.baselineEffectiveFrom >= 0
+        ? { baselineEffectiveFrom: value.baselineEffectiveFrom } : {}),
       ...(typeof value.baselineBlocker === "string" && value.baselineBlocker.length <= 220
         ? { baselineBlocker: value.baselineBlocker } : {}) };
   }
 
-  return Object.freeze({ compatibleNode, baseline, inclination, changes, revisions, at, editor, periodChange, writeChanges, metadataEditor, writeRevision });
+  return Object.freeze({ compatibleNode, baseline, inclination, changes, revisions, referenceStart, at, editor, periodChange, writeChanges, metadataEditor, writeRevision });
 })();
 // END GENERATED MONITORING SETTINGS
 
@@ -698,6 +735,14 @@ function doPost(event) {
       });
     }
 
+    var range = request.range;
+    if (range !== undefined && (writeMonitoring || !requestedTower.provided || !range ||
+        !Number.isSafeInteger(range.from) || range.from < 0 ||
+        !Number.isSafeInteger(range.before) || range.before <= range.from || range.before > 8.64e15)) {
+      return monitoringWriteError_("INVALID_HISTORY_RANGE", "Select a valid tower and history interval.");
+    }
+    var rangeMeta = range ? { range: { from: range.from, before: range.before } } : {};
+
     var spreadsheet = SpreadsheetApp.openById(sheetId);
     var sheet = requestedTower.provided
       ? spreadsheet.getSheetByName(requestedTower.value)
@@ -726,7 +771,7 @@ function doPost(event) {
       return jsonResponse_({
         ok: true,
         data: [],
-        meta: { received: 0, accepted: 0, rejected: 0, truncated: false, towerId: resolvedTowerId, monitoring: monitoring }
+        meta: { received: 0, accepted: 0, rejected: 0, truncated: false, towerId: resolvedTowerId, monitoring: monitoring, ...rangeMeta }
       });
     }
 
@@ -741,7 +786,7 @@ function doPost(event) {
 
     if (writeMonitoring) return writeMonitoringSettings_(request, properties, resolvedTowerId);
     var timeZone = "Asia/Ho_Chi_Minh";
-    var snapshot = loadLatestSensorRows_(sheet, lastRow, indexes, timeZone);
+    var snapshot = loadLatestSensorRows_(sheet, lastRow, indexes, timeZone, range);
 
     return jsonResponse_({
       ok: true,
@@ -753,6 +798,7 @@ function doPost(event) {
         omitted: snapshot.validRows - snapshot.data.length,
         truncated: snapshot.truncated,
         towerId: resolvedTowerId,
+        ...rangeMeta,
         monitoring: monitoring
       }
     });
@@ -766,7 +812,8 @@ function doPost(event) {
   }
 }
 
-function loadLatestSensorRows_(sheet, lastRow, indexes, timeZone) {
+function loadLatestSensorRows_(sheet, lastRow, indexes, timeZone, range) {
+  var now = Date.now();
   var columns = REQUIRED_HEADERS.map(function (header) { return indexes[header]; });
   var firstColumn = Math.min.apply(null, columns);
   var lastColumn = Math.max.apply(null, columns);
@@ -789,6 +836,9 @@ function loadLatestSensorRows_(sheet, lastRow, indexes, timeZone) {
         rejected += 1;
         continue;
       }
+      var measured = GravityTilt.timestamp(normalized.Date, normalized.Time);
+      if (!GravityTilt.isPlausibleTimestamp(measured, now) ||
+          (range && (measured < range.from || measured >= range.before))) continue;
       validRows += 1;
       var timestamp = normalized.Date + " " + normalized.Time;
       if (newest.has(timestamp)) {
@@ -1772,8 +1822,7 @@ function normalizeRow_(row, indexes, timeZone) {
   var z = normalizeNumber_(row[indexes.Z], -180, 180);
   var battery = normalizeNumber_(row[indexes.Battery], 0, 24);
 
-  var missingZ = row[indexes.Z] == null || String(row[indexes.Z]).trim() === "";
-  if (date === null || time === null || x === null || y === null || (!missingZ && z === null) || battery === null) {
+  if (date === null || time === null || x === null || y === null) {
     return null;
   }
   return { Date: date, Time: time, X: x, Y: y, Z: z, Battery: battery };
@@ -2046,6 +2095,7 @@ function diagnoseEmailAlertService() {
       result.validSheetRows = snapshot.validRows;
       result.rejectedSheetRows = snapshot.rejectedRows;
       result.currentLevel = current?.level ?? "unavailable";
+      result.inclinationLevel = current?.channels.inclination ?? "unavailable";
       result.latestSampleAt = snapshot.latestReading
         ? snapshot.latestReading.date + " " + snapshot.latestReading.time : null;
       result.absoluteTiltDegrees = current?.measurement?.absoluteTiltDegrees ?? null;
@@ -2153,6 +2203,14 @@ function readMeasurementCatalog_(source, towerId) {
         effectiveThrough: record.effectiveThrough === null ? null : parseMonitoringTimestamp_(record.effectiveThrough) ?? undefined
       }));
     }
+    var verifiedStart = source.getProperty("SENSOR_NODE_FIRMWARE_FROM:" + towerId);
+    // A versioned per-tower catalog takes precedence over the verified commissioning date.
+    if (revision === 0 && verifiedStart !== null) {
+      var verifiedFrom = parseMonitoringTimestamp_(verifiedStart);
+      if (verifiedFrom === null) throw new TypeError("Invalid verified Node start for " + towerId);
+      records = records.concat({ ...MonitoringSettings.compatibleNode, towerId: towerId,
+        effectiveFrom: verifiedFrom, effectiveThrough: null, baseline: null });
+    }
     var periods = MeasurementPeriods.normalize(records, towerId);
     if (periods.length !== records.length) throw new TypeError("Invalid period metadata for " + towerId);
     return { revision: revision, periods: periods, invalid: false };
@@ -2196,8 +2254,8 @@ function resolvedMeasurementPeriods_(periods, towerId, revisions) {
 
 function baselineScopesChanged_(revisions, towerId, before, after) {
   return revisions.some(item => item.baseline &&
-    MeasurementPeriods.referenceScope(before, towerId, item.effectiveFrom) !==
-      MeasurementPeriods.referenceScope(after, towerId, item.effectiveFrom));
+    MeasurementPeriods.referenceScope(before, towerId, MonitoringSettings.referenceStart(item)) !==
+      MeasurementPeriods.referenceScope(after, towerId, MonitoringSettings.referenceStart(item)));
 }
 
 function writeMeasurementPeriod_(request, properties, source, towerId, change) {
@@ -2296,37 +2354,28 @@ function writeMonitoringSettings_(request, properties, towerId) {
 
     var effectiveFrom = Math.max(nextSettingsSecond_(), revisions.at(-1)?.effectiveFrom ?? 0);
     var monitoring = getInclinationConfig_(source, towerId);
-    var current = monitoring.measurementPeriods ?? [];
-    var automaticPeriod = false;
+    var referenceFrom = settings.baselineEffectiveFrom ?? effectiveFrom;
+    var scope = MeasurementPeriods.referenceScope(monitoring.measurementPeriods, towerId, referenceFrom);
+    var policy = MeasurementPeriods.selectedSettings(monitoring, referenceFrom, towerId).policy;
     if (settings.baseline) {
-      var problem = baselineWriteError_(monitoring, towerId, effectiveFrom, settings.baseline);
+      var problem = baselineWriteError_(monitoring, towerId, referenceFrom, settings.baseline);
       if (problem) return monitoringWriteError_(problem.code, problem.message);
-
-      // Only explicit server dates can establish the Node profile outside a catalog period.
-      var declaration = MeasurementPeriods.selectedSettings({
-        measurementPeriods: current, coordinateFrom: monitoring.coordinateFrom, spatialTiltFrom: monitoring.spatialTiltFrom
-      }, effectiveFrom, towerId).policy;
-      var compatible = MonitoringSettings.compatibleNode;
-      if (settings.baseline.z !== undefined && !declaration.firmware &&
-          declaration.coordinateConvention === compatible.coordinateConvention &&
-          declaration.zConvention === compatible.zConvention && declaration.effectiveFrom <= effectiveFrom) {
-        var proposed = withCompatibleNodePeriod_(current, towerId, effectiveFrom);
-        if (!proposed || baselineScopesChanged_(revisions, towerId, current, proposed)) {
-          return monitoringWriteError_("BASELINE_COORDINATE_REQUIRED",
-            "A verified period or saved reference conflicts with the new start time. Ask an administrator to review this tower’s measurement history in Apps Script.");
-        }
-        monitoring.measurementPeriods = proposed;
-        automaticPeriod = true;
+      if (settings.baselineEffectiveFrom !== undefined &&
+          (referenceFrom > Date.now() || policy.aggregation === "three-records" || !policy.firmware ||
+           scope !== MeasurementPeriods.referenceScope(monitoring.measurementPeriods, towerId, effectiveFrom) ||
+           (Number.isFinite(policy.effectiveThrough) && policy.effectiveThrough < effectiveFrom) ||
+           revisions.some(item => item.baseline && item.scope === scope && MonitoringSettings.referenceStart(item) >= referenceFrom))) {
+        return monitoringWriteError_("BASELINE_EFFECTIVE_TIME",
+          "Choose a confirmed time in the current verified firmware period, after the previous saved baseline.");
+      }
+      if (policy.aggregation === "three-records") {
+        return monitoringWriteError_("BASELINE_EFFECTIVE_TIME", "The archived reference is preserved. Select an active Node period.");
       }
     }
-    var scope = MeasurementPeriods.referenceScope(monitoring.measurementPeriods, towerId, effectiveFrom);
-    var policy = MeasurementPeriods.selectedSettings(monitoring, effectiveFrom, towerId).policy;
     var measurementPeriod = policy.firmware ? { firmware: policy.firmware,
       effectiveFrom: policy.effectiveFrom, effectiveThrough: policy.effectiveThrough } : null;
-    // The automatic period and its first baseline share one property revision and one write under this lock.
     revisions.push({ effectiveFrom, ...settings, ...(settings.baseline ? {
-      scope: scope, towerId: towerId, coordinateConvention: policy.coordinateConvention, measurementPeriod: measurementPeriod,
-      ...(automaticPeriod ? { automaticPeriod: true } : {})
+      scope: scope, towerId: towerId, coordinateConvention: policy.coordinateConvention, measurementPeriod: measurementPeriod
     } : {}) });
     return saveMonitoringProperty_(properties, towerId, monitoringPropertyKey_(towerId), JSON.stringify(revisions));
   } finally {
@@ -2428,7 +2477,10 @@ function getInclinationConfig_(source, towerId = TELEMETRY_TOWER_ID) {
     var blocker = baselineWriteError_(result, towerId, previewTime);
     result.settings = { writeEnabled: writeEnabled, revision: revisions.length,
       baselineBlocker: blocker?.message,
-      baseline: current.baseline, inclination: current.inclination };
+      baseline: current.baseline,
+      baselineEffectiveFrom: current.reference ? MonitoringSettings.referenceStart(current.reference)
+        : current.baseline?.effectiveFrom ?? (current.baseline ? current.policy.effectiveFrom : undefined),
+      inclination: current.inclination };
   }
   return result;
 }
@@ -2542,8 +2594,8 @@ function loadAlertEngineState_(properties) {
       if (parsed.currentLevel === "warning" || parsed.currentLevel === "critical") {
         state.currentLevel = parsed.currentLevel;
       }
-      if (parsed.channels && ["normal", "warning", "critical"].includes(parsed.channels.inclination) &&
-          ["normal", "warning", "critical"].includes(parsed.channels.battery)) {
+      if (parsed.channels && ["normal", "warning", "critical", "unavailable"].includes(parsed.channels.inclination) &&
+          ["normal", "warning", "critical", "unavailable"].includes(parsed.channels.battery)) {
         state.channels = { inclination: parsed.channels.inclination, battery: parsed.channels.battery,
           reference: typeof parsed.channels.reference === "string" ? parsed.channels.reference : null };
       }
@@ -2568,7 +2620,7 @@ function latestStoredAlertReading_(readings) {
   var latest = null;
   readings.forEach(function (reading) {
     if (GravityTilt.hasAngles(reading) && Number.isFinite(reading.timestampMs) &&
-        (reading.z == null || GravityTilt.isAngle(reading.z)) && Number.isFinite(reading.battery) &&
+        (reading.z == null || GravityTilt.isAngle(reading.z)) && (reading.battery == null || Number.isFinite(reading.battery)) &&
         (!latest || reading.timestampMs >= latest.timestampMs)) {
       latest = reading;
     }
@@ -2688,7 +2740,7 @@ function assessCurrentEmailAlert_(state, config, now = Date.now()) {
     reading: reading,
     measurement: measurement,
     structuralTilt: sample.structuralTiltDegrees,
-    channels: { inclination: inclination?.level ?? "normal", battery: battery.level, reference: sample.referenceKey },
+    channels: { inclination: inclination?.level ?? "unavailable", battery: battery.level, reference: sample.referenceKey },
     level: level,
     warnings: buildActiveEmailWarnings_(inclination, battery, config),
     inclination: inclination
@@ -2726,12 +2778,13 @@ function evaluateEmailAlertState_(state, queue, config, now) {
 function hasAlertTransition_(previous, previousLevel, current, currentLevel) {
   if (!previous) return alertEscalated_(previousLevel, currentLevel);
   return alertEscalated_(previous.battery, current.battery) ||
-    (current.inclination !== "normal" && (previous.reference !== current.reference ||
+    (["warning", "critical"].includes(current.inclination) && (previous.reference !== current.reference ||
       alertEscalated_(previous.inclination, current.inclination)));
 }
 
 function alertEscalated_(before, after) {
-  return after !== "normal" && (before === "normal" || (before === "warning" && after === "critical"));
+  return (after === "warning" || after === "critical") &&
+    (before === "normal" || before === "unavailable" || (before === "warning" && after === "critical"));
 }
 
 function telemetryTimestampMs_(telemetry) {
@@ -2739,7 +2792,8 @@ function telemetryTimestampMs_(telemetry) {
 }
 
 function assessEmailBattery_(voltage, thresholds) {
-  var value = Number(voltage);
+  if (!Number.isFinite(voltage)) return { active: false, level: "unavailable" };
+  var value = voltage;
   if (value < thresholds.critical) {
     return {
       active: true,
@@ -2849,6 +2903,8 @@ function buildEmailAlertEvent_(reading, measurement, structuralTilt, warnings, c
   });
 
   var detectedAt = reading.date + " " + reading.time;
+  var batteryValue = Number.isFinite(reading.battery) ? reading.battery.toFixed(2) : "Unavailable";
+  var batteryText = Number.isFinite(reading.battery) ? batteryValue + " V" : batteryValue;
   var message = [
     "TOWER INCLINATION MONITORING SYSTEM",
     "",
@@ -2866,7 +2922,7 @@ function buildEmailAlertEvent_(reading, measurement, structuralTilt, warnings, c
     "Latest Z (Structural Tilt): " + formatEmailAngle_(structuralTilt),
     "Absolute tilt: " + formatEmailAngle_(measurement?.absoluteTiltDegrees),
     "Relative tilt: " + formatEmailAngle_(measurement?.relativeTiltDegrees),
-    "Battery: " + Number(reading.battery).toFixed(2) + " V"
+    "Battery: " + batteryText
   ].join("\n");
 
   return {
@@ -2893,7 +2949,7 @@ function buildEmailAlertEvent_(reading, measurement, structuralTilt, warnings, c
       current_x: Number(reading.x).toFixed(2),
       current_y: Number(reading.y).toFixed(2),
       current_z: Number.isFinite(structuralTilt) ? structuralTilt.toFixed(2) : "Unavailable",
-      battery: Number(reading.battery).toFixed(2)
+      battery: batteryValue
     }
   };
 }

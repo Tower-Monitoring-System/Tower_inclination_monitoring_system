@@ -25,7 +25,15 @@ export const MonitoringSettings = (() => {
     const reference = input.baseline === undefined ? undefined : baseline(input.baseline);
     const limits = input.inclination === undefined ? undefined : inclination(input.inclination);
     if (reference === null || limits === null || (!reference && !limits)) return null;
-    return { ...(reference ? { baseline: reference } : {}), ...(limits ? { inclination: limits } : {}) };
+    const baselineEffectiveFrom = input.baselineEffectiveFrom;
+    if (baselineEffectiveFrom !== undefined && (!reference || !Number.isSafeInteger(baselineEffectiveFrom) ||
+        baselineEffectiveFrom < 0 || baselineEffectiveFrom % 1000 !== 0)) return null;
+    return { ...(reference ? { baseline: reference } : {}), ...(limits ? { inclination: limits } : {}),
+      ...(baselineEffectiveFrom === undefined ? {} : { baselineEffectiveFrom }) };
+  }
+
+  function referenceStart(change) {
+    return change.baselineEffectiveFrom ?? change.effectiveFrom;
   }
 
   function parseScope(scope) {
@@ -50,9 +58,9 @@ export const MonitoringSettings = (() => {
         (coordinateConvention === "roll-principal-pitch" && Math.abs(change.baseline.y) > 90)) return null;
     if (!key.length) return measurementPeriod === null ? { towerId, coordinateConvention, measurementPeriod: null } : null;
     if (measurementPeriod?.firmware !== key[0] || coordinateConvention !== key[1] ||
-        measurementPeriod?.effectiveFrom !== key[2] || change.effectiveFrom < key[2]) return null;
+        measurementPeriod?.effectiveFrom !== key[2] || referenceStart(change) < key[2]) return null;
     const end = measurementPeriod.effectiveThrough;
-    if (end !== null && (!Number.isSafeInteger(end) || end < change.effectiveFrom)) return null;
+    if (end !== null && (!Number.isSafeInteger(end) || end < referenceStart(change))) return null;
     return { towerId, coordinateConvention, measurementPeriod: {
       firmware: key[0], effectiveFrom: key[2], effectiveThrough: end
     } };
@@ -65,11 +73,11 @@ export const MonitoringSettings = (() => {
     for (const change of value) {
       const edits = changes(change);
       if (!edits || !Number.isSafeInteger(change.effectiveFrom) || change.effectiveFrom < 0 ||
-          change.effectiveFrom < previous) return null;
+          change.effectiveFrom < previous || referenceStart(change) > change.effectiveFrom) return null;
       let reference = {};
       if (edits.baseline) {
         const key = parseScope(change.scope);
-        if (!key || (key.length && (change.effectiveFrom < key[2] ||
+        if (!key || (key.length && (referenceStart(change) < key[2] ||
             (key[1] === "roll-principal-pitch" && Math.abs(edits.baseline.y) > 90)))) return null;
         const savedBinding = binding(change, towerId, key);
         if (!savedBinding) return null;
@@ -95,10 +103,9 @@ export const MonitoringSettings = (() => {
     let limits;
     for (let index = (revisions?.length ?? 0) - 1; index >= 0; index -= 1) {
       const change = revisions[index];
-      if (change.effectiveFrom > timestamp) continue;
-      if (!reference && change.baseline && change.scope === scope &&
+      if (!reference && change.baseline && referenceStart(change) <= timestamp && change.scope === scope &&
           !(Number.isFinite(change.measurementPeriod?.effectiveThrough) && change.measurementPeriod.effectiveThrough < timestamp)) reference = change;
-      if (!limits && change.inclination) limits = change.inclination;
+      if (!limits && change.inclination && change.effectiveFrom <= timestamp) limits = change.inclination;
       if (reference && limits) break;
     }
     return { reference, limits };
@@ -122,7 +129,7 @@ export const MonitoringSettings = (() => {
 
   function writeChanges(input) {
     if (!input || !Object.hasOwn(input, "period")) return changes(input);
-    if (Object.hasOwn(input, "baseline") || Object.hasOwn(input, "inclination")) return null;
+    if (["baseline", "baselineEffectiveFrom", "inclination"].some(key => Object.hasOwn(input, key))) return null;
     const period = periodChange(input.period);
     return period ? { period } : null;
   }
@@ -140,9 +147,11 @@ export const MonitoringSettings = (() => {
     if (!Number.isSafeInteger(value?.revision) || value.revision < 0 || typeof value.writeEnabled !== "boolean") return null;
     return { revision: value.revision, writeEnabled: value.writeEnabled,
       baseline: baseline(value.baseline), inclination: inclination(value.inclination),
+      ...(Number.isSafeInteger(value.baselineEffectiveFrom) && value.baselineEffectiveFrom >= 0
+        ? { baselineEffectiveFrom: value.baselineEffectiveFrom } : {}),
       ...(typeof value.baselineBlocker === "string" && value.baselineBlocker.length <= 220
         ? { baselineBlocker: value.baselineBlocker } : {}) };
   }
 
-  return Object.freeze({ compatibleNode, baseline, inclination, changes, revisions, at, editor, periodChange, writeChanges, metadataEditor, writeRevision });
+  return Object.freeze({ compatibleNode, baseline, inclination, changes, revisions, referenceStart, at, editor, periodChange, writeChanges, metadataEditor, writeRevision });
 })();

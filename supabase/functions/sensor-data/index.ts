@@ -27,7 +27,15 @@ const MonitoringSettings = (() => {
     const reference = input.baseline === undefined ? undefined : baseline(input.baseline);
     const limits = input.inclination === undefined ? undefined : inclination(input.inclination);
     if (reference === null || limits === null || (!reference && !limits)) return null;
-    return { ...(reference ? { baseline: reference } : {}), ...(limits ? { inclination: limits } : {}) };
+    const baselineEffectiveFrom = input.baselineEffectiveFrom;
+    if (baselineEffectiveFrom !== undefined && (!reference || !Number.isSafeInteger(baselineEffectiveFrom) ||
+        baselineEffectiveFrom < 0 || baselineEffectiveFrom % 1000 !== 0)) return null;
+    return { ...(reference ? { baseline: reference } : {}), ...(limits ? { inclination: limits } : {}),
+      ...(baselineEffectiveFrom === undefined ? {} : { baselineEffectiveFrom }) };
+  }
+
+  function referenceStart(change: any) {
+    return change.baselineEffectiveFrom ?? change.effectiveFrom;
   }
 
   function parseScope(scope: string | null) {
@@ -52,9 +60,9 @@ const MonitoringSettings = (() => {
         (coordinateConvention === "roll-principal-pitch" && Math.abs(change.baseline.y) > 90)) return null;
     if (!key.length) return measurementPeriod === null ? { towerId, coordinateConvention, measurementPeriod: null } : null;
     if (measurementPeriod?.firmware !== key[0] || coordinateConvention !== key[1] ||
-        measurementPeriod?.effectiveFrom !== key[2] || change.effectiveFrom < key[2]) return null;
+        measurementPeriod?.effectiveFrom !== key[2] || referenceStart(change) < key[2]) return null;
     const end = measurementPeriod.effectiveThrough;
-    if (end !== null && (!Number.isSafeInteger(end) || end < change.effectiveFrom)) return null;
+    if (end !== null && (!Number.isSafeInteger(end) || end < referenceStart(change))) return null;
     return { towerId, coordinateConvention, measurementPeriod: {
       firmware: key[0], effectiveFrom: key[2], effectiveThrough: end
     } };
@@ -67,11 +75,11 @@ const MonitoringSettings = (() => {
     for (const change of value) {
       const edits = changes(change);
       if (!edits || !Number.isSafeInteger(change.effectiveFrom) || change.effectiveFrom < 0 ||
-          change.effectiveFrom < previous) return null;
+          change.effectiveFrom < previous || referenceStart(change) > change.effectiveFrom) return null;
       let reference = {};
       if (edits.baseline) {
         const key = parseScope(change.scope);
-        if (!key || (key.length && (change.effectiveFrom < key[2] ||
+        if (!key || (key.length && (referenceStart(change) < key[2] ||
             (key[1] === "roll-principal-pitch" && Math.abs(edits.baseline.y) > 90)))) return null;
         const savedBinding = binding(change, towerId, key);
         if (!savedBinding) return null;
@@ -97,10 +105,9 @@ const MonitoringSettings = (() => {
     let limits;
     for (let index = (revisions?.length ?? 0) - 1; index >= 0; index -= 1) {
       const change = revisions[index];
-      if (change.effectiveFrom > timestamp) continue;
-      if (!reference && change.baseline && change.scope === scope &&
+      if (!reference && change.baseline && referenceStart(change) <= timestamp && change.scope === scope &&
           !(Number.isFinite(change.measurementPeriod?.effectiveThrough) && change.measurementPeriod.effectiveThrough < timestamp)) reference = change;
-      if (!limits && change.inclination) limits = change.inclination;
+      if (!limits && change.inclination && change.effectiveFrom <= timestamp) limits = change.inclination;
       if (reference && limits) break;
     }
     return { reference, limits };
@@ -124,7 +131,7 @@ const MonitoringSettings = (() => {
 
   function writeChanges(input: any) {
     if (!input || !Object.hasOwn(input, "period")) return changes(input);
-    if (Object.hasOwn(input, "baseline") || Object.hasOwn(input, "inclination")) return null;
+    if (["baseline", "baselineEffectiveFrom", "inclination"].some(key => Object.hasOwn(input, key))) return null;
     const period = periodChange(input.period);
     return period ? { period } : null;
   }
@@ -142,11 +149,13 @@ const MonitoringSettings = (() => {
     if (!Number.isSafeInteger(value?.revision) || value.revision < 0 || typeof value.writeEnabled !== "boolean") return null;
     return { revision: value.revision, writeEnabled: value.writeEnabled,
       baseline: baseline(value.baseline), inclination: inclination(value.inclination),
+      ...(Number.isSafeInteger(value.baselineEffectiveFrom) && value.baselineEffectiveFrom >= 0
+        ? { baselineEffectiveFrom: value.baselineEffectiveFrom } : {}),
       ...(typeof value.baselineBlocker === "string" && value.baselineBlocker.length <= 220
         ? { baselineBlocker: value.baselineBlocker } : {}) };
   }
 
-  return Object.freeze({ compatibleNode, baseline, inclination, changes, revisions, at, editor, periodChange, writeChanges, metadataEditor, writeRevision });
+  return Object.freeze({ compatibleNode, baseline, inclination, changes, revisions, referenceStart, at, editor, periodChange, writeChanges, metadataEditor, writeRevision });
 })();
 // END GENERATED MONITORING SETTINGS
 
@@ -156,7 +165,7 @@ type SensorRow = {
   X: number;
   Y: number;
   Z: number | null;
-  Battery: number;
+  Battery: number | null;
 };
 
 const DATE_PATTERN = /^(\d{4})-(\d{2})-(\d{2})$/;
@@ -170,6 +179,7 @@ const CACHE_MAX_ENTRIES = 4;
 const CACHE_MAX_BYTES = 8_000_000;
 const MAXIMUM_IN_FLIGHT_KEYS = 16;
 const ALLOWED_ROLES = new Set(["owner", "operator"]);
+type HistoryRange = { from: number; before: number };
 type MonitoringWrite = { revision: number; changes: object; writeToken: string };
 type SensorDataResult = { body: string; status: number };
 type CachedResult = { result: SensorDataResult; expiresAt: number; bytes: number };
@@ -332,8 +342,7 @@ function normalizeRow(value: unknown): SensorRow | null {
   const z = normalizeNumber(row.Z, -180, 180);
   const battery = normalizeNumber(row.Battery, 0, 24);
 
-  const missingZ = row.Z == null || (typeof row.Z === "string" && !row.Z.trim());
-  if (date === null || time === null || x === null || y === null || (!missingZ && z === null) || battery === null) {
+  if (date === null || time === null || x === null || y === null) {
     return null;
   }
   return { Date: date, Time: time, X: x, Y: y, Z: z, Battery: battery };
@@ -447,7 +456,16 @@ Deno.serve(async (request) => {
       }
     }
   } else if (requestPayload.action === undefined) {
-    result = await readSensorData(cacheKey, appsScriptUrl, sharedSecret, towerId);
+    const range = requestPayload.range as Partial<HistoryRange> | null | undefined;
+    if (range === undefined) {
+      result = await readSensorData(cacheKey, appsScriptUrl, sharedSecret, towerId);
+    } else if (!towerId || !range || typeof range.from !== "number" || typeof range.before !== "number" ||
+        !Number.isSafeInteger(range.from) || range.from < 0 ||
+        !Number.isSafeInteger(range.before) || range.before <= range.from || range.before > 8.64e15) {
+      return jsonResponse({ ok: false, error: "Select a valid tower and history interval." }, 400, corsOrigin);
+    } else {
+      result = await fetchSensorData(appsScriptUrl, sharedSecret, towerId, undefined, { from: range.from, before: range.before });
+    }
   } else {
     return jsonResponse({ ok: false, error: "Unsupported sensor data action." }, 400, corsOrigin);
   }
@@ -522,7 +540,7 @@ function normalizeMonitoring(value: unknown, towerId: unknown) {
   };
 }
 
-async function fetchSensorData(appsScriptUrl: string, sharedSecret: string, towerId: string, update?: MonitoringWrite): Promise<SensorDataResult> {
+async function fetchSensorData(appsScriptUrl: string, sharedSecret: string, towerId: string, update?: MonitoringWrite, range?: HistoryRange): Promise<SensorDataResult> {
   const controller = new AbortController();
   const timeoutId = setTimeout(() => controller.abort(), UPSTREAM_TIMEOUT_MS);
   try {
@@ -533,7 +551,7 @@ async function fetchSensorData(appsScriptUrl: string, sharedSecret: string, towe
         "Content-Type": "application/json"
       },
       body: JSON.stringify(update ? { token: sharedSecret, towerId, action: "write-monitoring", ...update }
-        : towerId ? { token: sharedSecret, towerId } : { token: sharedSecret }),
+        : { token: sharedSecret, ...(towerId ? { towerId } : {}), ...(range ? { range } : {}) }),
       redirect: "follow",
       signal: controller.signal
     });
@@ -558,7 +576,7 @@ async function fetchSensorData(appsScriptUrl: string, sharedSecret: string, towe
       data?: unknown;
       error?: unknown;
       errorCode?: unknown;
-      meta?: { action?: unknown; towerId?: unknown; truncated?: unknown; monitoring?: unknown };
+      meta?: { action?: unknown; towerId?: unknown; truncated?: unknown; monitoring?: unknown; range?: HistoryRange };
     };
     if (!payload || payload.ok !== true) {
       const errorCode = typeof payload?.errorCode === "string" ? payload.errorCode : "UPSTREAM_ERROR";
@@ -566,7 +584,7 @@ async function fetchSensorData(appsScriptUrl: string, sharedSecret: string, towe
         ? payload.error
         : "Sensor data source returned an invalid response.";
       const status = errorCode === "SHEET_NOT_FOUND" ? 404
-        : ["INVALID_TOWER_ID", "INVALID_SETTINGS", "BASELINE_COORDINATE_REQUIRED", "BASELINE_PITCH_RANGE", "BASELINE_Z_CONVENTION", "INVALID_METADATA", "METADATA_OVERLAP", "METADATA_BASELINE_CONFLICT"].includes(errorCode) ? 400
+        : ["INVALID_TOWER_ID", "INVALID_SETTINGS", "BASELINE_COORDINATE_REQUIRED", "BASELINE_PITCH_RANGE", "BASELINE_Z_CONVENTION", "BASELINE_EFFECTIVE_TIME", "INVALID_HISTORY_RANGE", "INVALID_METADATA", "METADATA_OVERLAP", "METADATA_BASELINE_CONFLICT"].includes(errorCode) ? 400
         : errorCode === "SETTINGS_CONFLICT" ? 409
         : ["BUSY", "SETTINGS_UNAVAILABLE", "UNAUTHORIZED"].includes(errorCode) && update ? 503 : 502;
       return sensorDataResult({ ok: false, error: upstreamMessage, errorCode }, status);
@@ -586,6 +604,12 @@ async function fetchSensorData(appsScriptUrl: string, sharedSecret: string, towe
       return sensorDataResult({ ok: false, error: "Sensor data response is too large." }, 502);
     }
 
+    if (towerId && payload.meta?.towerId !== towerId) {
+      return sensorDataResult({ ok: false, error: "Apps Script responded with readings for a different tower." }, 502);
+    }
+    if (range && (payload.meta?.range?.from !== range.from || payload.meta.range.before !== range.before)) {
+      return sensorDataResult({ ok: false, error: "Apps Script did not confirm the requested history interval." }, 502);
+    }
     const data = payload.data.map(normalizeRow).filter((row): row is SensorRow => row !== null);
     if (payload.data.length > 0 && data.length === 0) {
       return sensorDataResult({ ok: false, error: "Sensor data source contains no valid rows." }, 502);
@@ -601,8 +625,8 @@ async function fetchSensorData(appsScriptUrl: string, sharedSecret: string, towe
           rejected: payload.data.length - data.length,
           generatedAt: new Date().toISOString(),
           truncated: payload.meta?.truncated === true,
-          monitoring: !towerId || payload.meta?.towerId === towerId
-            ? normalizeMonitoring(payload.meta?.monitoring, payload.meta?.towerId) : null,
+          ...(range ? { range } : {}),
+          monitoring: normalizeMonitoring(payload.meta?.monitoring, payload.meta?.towerId),
           towerId: typeof payload.meta?.towerId === "string" ? payload.meta.towerId : null
         }
       },

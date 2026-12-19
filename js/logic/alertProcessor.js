@@ -3,10 +3,11 @@ import {
   ALERT_STATUS,
   ALERT_TYPE
 } from "../core/constants.js?v=20261220.7";
-import { createAlertConfiguration } from "../core/settingsDefaults.js?v=20261220.7";
-import { GravityTilt } from "./gravityTilt.js?v=20261220.7";
+import { createAlertConfiguration } from "../core/settingsDefaults.js?v=20261220.12";
+import { GravityTilt } from "./gravityTilt.js?v=20261220.12";
 
-import { MeasurementPeriods } from "./historyPeriods.js?v=20261220.10";
+import { monitoringRange } from "./monitoringTime.js";
+import { MeasurementPeriods } from "./historyPeriods.js?v=20261220.12";
 
 const VALID_TYPES = new Set(["all", ...Object.values(ALERT_TYPE)]);
 const VALID_SEVERITIES = new Set(["all", ...Object.values(ALERT_SEVERITY)]);
@@ -69,17 +70,22 @@ function createAlert({ towerId, type, reading, severity, measurement, threshold,
     status: ALERT_STATUS.ACTIVE,
     measurement,
     threshold,
-    axis: axis || null
+    axis: axis || null,
+    endedAt: null,
+    transitions: [{ timestamp: reading.timestamp, severity, status: ALERT_STATUS.ACTIVE,
+      measurement, threshold, axis, message: alertMessage(type, severity, measurement, threshold, axis) }]
   };
 }
 
 function updateOpenAlert(alert, reading, severity, measurement, threshold, axis) {
+  const changed = alert.severity !== severity;
   alert.updatedAt = reading.timestamp;
   alert.severity = severity;
   alert.message = alertMessage(alert.type, severity, measurement, threshold, axis);
   alert.measurement = measurement;
   alert.threshold = threshold;
   alert.axis = axis || null;
+  if (changed) recordTransition(alert, reading.timestamp);
   if (severityRank(severity) > severityRank(alert.peakSeverity)) {
     alert.peakSeverity = severity;
   }
@@ -88,17 +94,30 @@ function updateOpenAlert(alert, reading, severity, measurement, threshold, axis)
 function resolveOpenAlert(alert, reading, measurement) {
   alert.updatedAt = reading.timestamp;
   alert.resolvedAt = reading.timestamp;
+  alert.endedAt = reading.timestamp;
   alert.status = ALERT_STATUS.RESOLVED;
   alert.severity = ALERT_SEVERITY.RESOLVED;
   alert.measurement = measurement;
   alert.message = resolvedMessage(alert.type, measurement);
+  recordTransition(alert, reading.timestamp);
+}
+
+function recordTransition(alert, timestamp) {
+  const { severity, status, measurement, threshold, axis, message } = alert;
+  alert.transitions.push({ timestamp, severity, status, measurement, threshold, axis, message });
+}
+
+function markStale(alert, endedAt) {
+  alert.endedAt = endedAt;
+  alert.status = ALERT_STATUS.STALE;
+  recordTransition(alert, endedAt);
 }
 
 function uniqueChronologicalReadings(readings, now) {
   const unique = new Map();
   readings.forEach((reading) => {
     if (!GravityTilt.hasAngles(reading) || !GravityTilt.isPlausibleTimestamp(reading.timestamp, now)) return;
-    const key = [reading.towerId || "", reading.timestamp].join("|");
+    const key = [reading.towerId || reading.stationId || "", reading.timestamp].join("|");
     unique.set(key, reading);
   });
   return [...unique.values()].sort((left, right) => left.timestamp - right.timestamp);
@@ -113,9 +132,7 @@ export function createAlertsFromReadings(readings, options = {}) {
   const defaultTowerId = typeof options.defaultTowerId === "string" && options.defaultTowerId.trim()
     ? options.defaultTowerId.trim()
     : "Sensor tower";
-  const maximumAlerts = Number.isInteger(options.maximumAlerts) && options.maximumAlerts > 0
-    ? options.maximumAlerts
-    : 5000;
+  const maximumAlerts = Number.isInteger(options.maximumAlerts) && options.maximumAlerts > 0 ? options.maximumAlerts : Infinity;
   const openAlerts = new Map();
   const inclinationScopes = new Map();
   const alerts = [];
@@ -124,9 +141,7 @@ export function createAlertsFromReadings(readings, options = {}) {
   const chronological = uniqueChronologicalReadings(readings, now);
   const projected = MeasurementPeriods.projectHistoricalReadings(chronological, configuration.measurementPeriods, now, defaultTowerId, configuration.settingsRevisions);
   projected.forEach((reading) => {
-    const towerId = typeof reading.towerId === "string" && reading.towerId.trim()
-      ? reading.towerId.trim()
-      : defaultTowerId;
+    const towerId = (reading.towerId || reading.stationId || defaultTowerId).trim();
     const { assessment: inclination, scope } = MeasurementPeriods.evaluate(reading, configuration, now, towerId);
     const archived = Boolean(reading.averageSampleCount);
     const previous = inclinationScopes.get(towerId);
@@ -134,7 +149,7 @@ export function createAlertsFromReadings(readings, options = {}) {
       // A change of reference is not a recovery or continuation of the previous alert.
       const key = `${towerId}|${ALERT_TYPE.INCLINATION}`;
       const open = openAlerts.get(key);
-      if (open) open.status = ALERT_STATUS.STALE;
+      if (open) markStale(open, Math.min(reading.timestamp, GravityTilt.freshThrough(open.updatedAt) + 1));
       openAlerts.delete(key);
       inclinationScopes.set(towerId, { scope, archived });
     }
@@ -162,7 +177,12 @@ export function createAlertsFromReadings(readings, options = {}) {
 
     measurements.forEach(({ type, value, severity, threshold, axis }) => {
       const eventKey = `${towerId}|${type}`;
-      const openAlert = openAlerts.get(eventKey);
+      let openAlert = openAlerts.get(eventKey);
+      if (openAlert && !GravityTilt.isFresh(openAlert.updatedAt, reading.timestamp)) {
+        markStale(openAlert, GravityTilt.freshThrough(openAlert.updatedAt) + 1);
+        openAlerts.delete(eventKey);
+        openAlert = null;
+      }
       if (severity) {
         if (openAlert) {
           updateOpenAlert(openAlert, reading, severity, value, threshold, axis);
@@ -178,7 +198,10 @@ export function createAlertsFromReadings(readings, options = {}) {
     });
   });
 
-  return Object.freeze(alerts.slice(-maximumAlerts).map(Object.freeze));
+  return Object.freeze(alerts.slice(-maximumAlerts).map(alert => {
+    alert.transitions = Object.freeze(alert.transitions.map(Object.freeze));
+    return Object.freeze(alert);
+  }));
 }
 
 export function summarizeAlerts(alerts) {
@@ -196,25 +219,52 @@ export function summarizeAlerts(alerts) {
   });
 }
 
+function alertInRange(alert, range, now) {
+  if (!GravityTilt.isPlausibleTimestamp(range.from, now) || alert.timestamp >= range.before || (alert.endedAt !== null && alert.endedAt < range.from)) return null;
+  if (range.before === Infinity) return alert;
+  const transitions = alert.transitions.filter(change => change.timestamp < range.before);
+  const last = transitions.at(-1);
+  const peakSeverity = transitions.some(change => change.severity === ALERT_SEVERITY.CRITICAL)
+    ? ALERT_SEVERITY.CRITICAL : ALERT_SEVERITY.WARNING;
+  const latestInRange = alert.updatedAt < range.before;
+  const expiredByEnd = GravityTilt.freshThrough(alert.updatedAt) < Math.min(range.before, now);
+  return {
+    ...alert,
+    ...(latestInRange ? {} : { measurement: last.measurement, threshold: last.threshold, axis: last.axis, message: last.message }),
+    severity: last.severity,
+    status: last.status === ALERT_STATUS.ACTIVE && expiredByEnd ? ALERT_STATUS.STALE : last.status,
+    resolvedAt: last.status === ALERT_STATUS.RESOLVED ? last.timestamp : null,
+    updatedAt: latestInRange ? alert.updatedAt : last.timestamp,
+    peakSeverity,
+    transitions
+  };
+}
+
+export function summarizeAlertHistory(alerts) {
+  return {
+    total: alerts.length,
+    critical: alerts.filter(alert => alert.peakSeverity === ALERT_SEVERITY.CRITICAL).length,
+    battery: alerts.filter(alert => alert.type === ALERT_TYPE.BATTERY).length,
+    inclination: alerts.filter(alert => alert.type === ALERT_TYPE.INCLINATION).length
+  };
+}
+
 export function filterAndSortAlerts(alerts, filters = {}) {
   const type = VALID_TYPES.has(filters.type) ? filters.type : "all";
   const severity = VALID_SEVERITIES.has(filters.severity) ? filters.severity : "all";
   const sort = VALID_SORTS.has(filters.sort) ? filters.sort : "newest";
   const multiplier = sort === "oldest" ? 1 : -1;
+  const range = monitoringRange(filters.time ?? { period: "all" });
+  if (!range) return [];
 
+  const now = filters.now ?? Date.now();
   return alerts
-    .filter((alert) => type === "all" || alert.type === type)
-    .filter((alert) => {
-      if (severity === "all") {
-        return true;
-      }
-      if (severity === ALERT_SEVERITY.RESOLVED) {
-        return alert.status === ALERT_STATUS.RESOLVED;
-      }
-      return alert.severity === severity;
-    })
-    .slice()
-    .sort((left, right) => ((left.updatedAt || left.timestamp) - (right.updatedAt || right.timestamp)) * multiplier);
+    .filter(alert => type === "all" || alert.type === type)
+    .map(alert => alertInRange(alert, range, now))
+    .filter(alert => alert && (severity === "all" ||
+      (severity === ALERT_SEVERITY.RESOLVED ? alert.status === ALERT_STATUS.RESOLVED
+        : alert.transitions.some(change => change.severity === severity))))
+    .sort((left, right) => (left.updatedAt - right.updatedAt || left.timestamp - right.timestamp) * multiplier);
 }
 
 export function paginateAlerts(alerts, requestedPage, pageSize) {

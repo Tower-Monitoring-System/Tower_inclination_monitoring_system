@@ -150,13 +150,15 @@ export class TowerVectorChart {
       return;
     }
     const angle = Math.round(this.viewAzimuthDegrees) % VIEW.fullRotation;
-    const tilt = Number.isFinite(this.viewModel?.relativeTiltDegrees)
-      ? `${this.viewModel.relativeTiltDegrees.toFixed(2)} degrees`
-      : "unavailable";
+    const relative = this.viewModel?.relativeTiltDegrees;
+    const absolute = this.viewModel?.absoluteTiltDegrees;
+    const orientation = Number.isFinite(relative) ? `Physical tilt ${relative.toFixed(2)} degrees.`
+      : Number.isFinite(absolute) ? `Absolute tilt from +Z ${absolute.toFixed(2)} degrees.`
+      : "Orientation unavailable.";
     const zoom = Math.round(this.zoomLevel * 100);
     this.canvas.setAttribute(
       "aria-label",
-      `Interactive three-axis orientation for the selected ${this.period} period. Tilt from baseline ${tilt}. View ${angle} degrees around Z. Zoom ${zoom} percent. Drag horizontally to rotate the camera. Use the mouse wheel to zoom in or out.`
+      `Interactive three-axis orientation for the selected ${this.period} period. ${orientation} View ${angle} degrees around Z. Zoom ${zoom} percent. Drag horizontally to rotate the camera. Use the mouse wheel to zoom in or out.`
     );
   }
 

@@ -1,15 +1,12 @@
+import { monitoringRange } from "./monitoringTime.js";
+export { localIsoDate, shiftLocalDate } from "./monitoringTime.js";
 import { STATION_STATUS } from "../core/constants.js?v=20261220.7";
-import { createAlertConfiguration } from "../core/settingsDefaults.js?v=20261220.7";
-import { GravityTilt } from "./gravityTilt.js?v=20261220.7";
+import { createAlertConfiguration } from "../core/settingsDefaults.js?v=20261220.12";
+import { GravityTilt } from "./gravityTilt.js?v=20261220.12";
 
-import { MeasurementPeriods } from "./historyPeriods.js?v=20261220.10";
+import { MeasurementPeriods } from "./historyPeriods.js?v=20261220.12";
 
 const DIRECTION_LABELS = ["+X", "+X / +Y", "+Y", "−X / +Y", "−X", "−X / −Y", "−Y", "+X / −Y"];
-const VIETNAM_TIME = new Intl.DateTimeFormat("en-CA", {
-  timeZone: "Asia/Ho_Chi_Minh", year: "numeric", month: "2-digit", day: "2-digit"
-});
-const VALID_PERIODS = new Set(["day", "month", "custom"]);
-
 function finiteAxis(value, fieldName) {
   const parsed = typeof value === "string" && value.trim() ? Number(value.replace(",", ".")) : value;
   if (!GravityTilt.isAngle(parsed)) {
@@ -27,9 +24,7 @@ function validTimestamp(value) {
 }
 
 function optionalBattery(value) {
-  if (value === undefined || value === null || value === "") {
-    return null;
-  }
+  if (value == null || (typeof value === "string" && !value.trim())) return null;
   const parsed = typeof value === "string" ? Number(value.replace(",", ".")) : Number(value);
   if ((typeof value !== "string" && typeof value !== "number") ||
       !Number.isFinite(parsed) || parsed < 0 || parsed > 24) {
@@ -55,17 +50,6 @@ function optionalIsoDate(value) {
     throw new TypeError("Tower reading date is invalid.");
   }
   return `${match[1]}-${match[2]}-${match[3]}`;
-}
-
-export function localIsoDate(timestamp = Date.now()) {
-  const parts = Object.fromEntries(VIETNAM_TIME.formatToParts(timestamp).map(({ type, value }) => [type, value]));
-  return `${parts.year}-${parts.month}-${parts.day}`;
-}
-
-export function shiftLocalDate(isoDate, dayOffset) {
-  const timestamp = Date.parse(`${isoDate}T00:00:00Z`);
-  if (!Number.isFinite(timestamp)) return localIsoDate();
-  return new Date(timestamp + dayOffset * 86400000).toISOString().slice(0, 10);
 }
 
 export function normalizeTowerReading(packet) {
@@ -107,20 +91,8 @@ export function filterTowerReadings(readings, filter = {}) {
   if (!Array.isArray(readings)) {
     return [];
   }
-  const period = VALID_PERIODS.has(filter.period) ? filter.period : "day";
-
-  return readings.filter((reading) => {
-    const readingDate = reading.date || localIsoDate(reading.timestamp);
-    if (period === "month") {
-      return readingDate.slice(0, 7) === filter.month;
-    }
-    if (period === "custom") {
-      return Boolean(filter.startDate && filter.endDate)
-        && readingDate >= filter.startDate
-        && readingDate <= filter.endDate;
-    }
-    return readingDate === filter.day;
-  });
+  const range = monitoringRange(filter);
+  return range ? readings.filter(reading => reading.timestamp >= range.from && reading.timestamp < range.before) : [];
 }
 
 function latestTowerReading(readings, now, eligible) {
@@ -154,23 +126,26 @@ function getTowerSeverity(assessment, online) {
 export function createTowerViewModel(station, readings, options = {}) {
   if (!station) return null;
   const configuration = options.configuration || createAlertConfiguration(options.settings);
-  const safeReadings = Array.isArray(readings) ? readings : [];
   const now = options.now ?? Date.now();
+  const safeReadings = Array.isArray(readings)
+    ? readings.filter(reading => GravityTilt.hasAngles(reading) && GravityTilt.isPlausibleTimestamp(reading.timestamp, now))
+    : [];
   // Project before selecting dates so a window can include earlier samples in the same period.
   const displayReadings = MeasurementPeriods.projectHistoricalReadings(safeReadings, configuration.measurementPeriods, now, station.id, configuration.settingsRevisions);
   const visibleReadings = options.filter ? filterTowerReadings(displayReadings, options.filter) : displayReadings;
   const latest = latestTowerReading(visibleReadings, now, GravityTilt.isPlausibleTimestamp);
-  const live = latestFreshTowerReading(safeReadings, now);
+  const live = latestFreshTowerReading(options.liveReadings ?? safeReadings, now);
   const displayed = MeasurementPeriods.evaluate(latest, configuration, now, station.id);
   const liveAssessment = live === latest ? displayed.assessment
     : MeasurementPeriods.evaluate(live, configuration, now, station.id).assessment;
   const { currentVector, baselineVector, structuralTiltDegrees, orientation, assessment } = displayed;
   const absoluteDirectionRadians = currentVector && Math.hypot(currentVector.x, currentVector.y) > 1e-12
     ? Math.atan2(currentVector.y, currentVector.x) : null;
-  const directionRadians = latest?.averageSampleCount || !baselineVector
+  const directionRadians = latest?.averageSampleCount && baselineVector
     ? absoluteDirectionRadians : orientation?.directionRadians;
   return Object.freeze({
     station,
+    baselineStatus: displayed.baselineStatus,
     baselineConfigError: configuration.baselineConfigError === true,
     latest,
     visibleReadings,

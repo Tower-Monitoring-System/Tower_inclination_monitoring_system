@@ -20,7 +20,7 @@ function harness() {
   let handler;
   let now = Date.parse('2026-10-07T02:00:00Z');
   let timerSequence = 0;
-  let fetchHandler = async () => upstream();
+  let fetchHandler = async (_url, options) => upstream([sample()], JSON.parse(options.body).towerId || "TWR-01");
   const timers = new Map();
   const requests = [];
   const users = new Map([['owner', 'owner'], ['operator', 'operator'], ['viewer', 'viewer']]);
@@ -300,8 +300,9 @@ test('authenticated monitoring metadata is allowlisted, tower-scoped, and histor
   assert.deepEqual(allowed.meta.monitoring, {
     baseline: { x: 0, y: -1, z: 5, effectiveFrom }, spatialTiltFrom, inclination, measurementPeriods: [period]
   });
-  const otherTower = await (await h.request('TWR-02', 'operator')).json();
-  assert.equal(otherTower.meta.monitoring, null);
+  const otherTower = await h.request('TWR-02', 'operator');
+  assert.equal(otherTower.status, 502);
+  assert.match((await otherTower.json()).error, /different tower/);
   assert.equal(allowed.data[0].Z, -175);
   assert.equal(JSON.stringify(allowed).includes('must-stay-upstream'), false);
 });
@@ -389,4 +390,25 @@ test('sensor-data forwards a validated metadata write and checks its independent
   assert.equal(saved.settings.revision, 22);
   assert.equal(saved.settings.baselineBlocker, 'Verify X/Y.');
   assert.equal(saved.measurementPeriods[0].zConvention, 'yaw');
+});
+
+test('historical interval requests stay tower scoped and require explicit upstream range support', async () => {
+  const h = harness();
+  const range = { from: Date.parse('2026-10-07T00:00:00+07:00'), before: Date.parse('2026-10-08T00:00:00+07:00') };
+  const read = () => h.request('TWR-01', 'operator', 'https://tower.example', { range });
+  assert.equal((await h.request('TWR-01', 'viewer', 'https://tower.example', { range })).status, 403);
+  assert.equal((await h.request('TWR-01', 'owner', 'https://tower.example', { range: { from: 50, before: 40 } })).status, 400);
+  assert.equal(h.requests.length, 0);
+  assert.equal((await read()).status, 502, 'the older Apps Script deployment ignored the range');
+  h.respond(async (_url, options) => {
+    const request = JSON.parse(options.body);
+    assert.deepEqual(request.range, range);
+    return new Response(JSON.stringify({ ok: true, data: [{ ...sample(), Z: null }], meta: {
+      towerId: request.towerId, range: request.range, truncated: true
+    } }));
+  });
+  const result = await (await read()).json();
+  assert.deepEqual(result.meta.range, range);
+  assert.equal(result.meta.truncated, true);
+  assert.equal(result.data[0].Z, null);
 });

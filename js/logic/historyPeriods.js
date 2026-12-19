@@ -1,5 +1,5 @@
-import { MonitoringSettings } from "./monitoringSettings.js?v=20261220.10";
-import { GravityTilt } from "./gravityTilt.js?v=20261220.7";
+import { MonitoringSettings } from "./monitoringSettings.js?v=20261220.12";
+import { GravityTilt } from "./gravityTilt.js?v=20261220.12";
 
 export const MeasurementPeriods = (() => {
   const maximumGapMs = 90 * 60 * 1000;
@@ -113,6 +113,21 @@ export const MeasurementPeriods = (() => {
     const angles = coordinateReading(reading, convention);
     const baseline = coordinateReading(selectedBaseline, convention);
     const frame = GravityTilt.referenceFrame(baseline);
+    const revisions = configuration.settingsRevisions ?? [];
+    const knownReference = revisions.some(item => item.baseline) || Boolean(configuration.baseline);
+    const scope = referenceScope(configuration.measurementPeriods, towerId, reading.timestamp);
+    const scheduled = revisions.some(item => item.baseline && item.scope === scope &&
+      MonitoringSettings.referenceStart(item) > reading.timestamp) ||
+      (Number.isFinite(configuration.baseline?.effectiveFrom) && configuration.baseline.effectiveFrom > reading.timestamp);
+    const baselineStatus = configuration.baselineConfigError ? "configuration-error"
+      : configuration.metadataUnavailable ? "sync-error"
+      : !angles ? "metadata-incompatible"
+      : frame ? "available"
+      : scheduled ? "before-effective"
+      : configuration.baseline && !Number.isFinite(configuration.baseline.effectiveFrom) && !GravityTilt.isFresh(reading.timestamp, now)
+        ? "undated"
+      : knownReference ? "metadata-incompatible"
+      : "not-set";
     const currentVector = GravityTilt.gravity(angles);
     const orientation = GravityTilt.measureVector(currentVector, frame);
     return {
@@ -120,9 +135,10 @@ export const MeasurementPeriods = (() => {
       orientation,
       currentVector,
       baselineVector: frame?.vertical ?? null,
+      baselineStatus,
       referenceKey: baseline ? JSON.stringify([
-        referenceScope(configuration.measurementPeriods, towerId, reading.timestamp),
-        reference?.effectiveFrom ?? selectedBaseline.effectiveFrom ?? null, baseline.x, baseline.y
+        scope, reference ? MonitoringSettings.referenceStart(reference) : selectedBaseline.effectiveFrom ?? null,
+        baseline.x, baseline.y
       ]) : null,
       assessment: inclination ? GravityTilt.assess(orientation, inclination) : null,
       structuralTiltDegrees: policy.zConvention === structural
@@ -184,5 +200,5 @@ export const MeasurementPeriods = (() => {
     });
   }
 
-  return Object.freeze({ normalize, evaluate, referenceScope, hasOverlappingPeriods, selectedSettings, archiveRevision, projectHistoricalReadings });
+  return Object.freeze({ archiveLookbackMs: (windowSize - 1) * maximumGapMs, normalize, evaluate, referenceScope, hasOverlappingPeriods, selectedSettings, archiveRevision, projectHistoricalReadings });
 })();

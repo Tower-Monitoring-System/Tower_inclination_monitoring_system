@@ -1,17 +1,19 @@
-import { SENSOR_DATA_CONFIG } from "../core/config.js?v=20261220.7";
-import { createAlertConfiguration } from "../core/settingsDefaults.js?v=20261220.7";
+import { GravityTilt } from "../logic/gravityTilt.js?v=20261220.12";
+import { monitoringRange } from "../logic/monitoringTime.js";
+import { HistoryRangeLoader } from "../services/historyRangeLoader.js";
+import { SENSOR_DATA_CONFIG } from "../core/config.js?v=20261220.12";
+import { createAlertConfiguration } from "../core/settingsDefaults.js?v=20261220.12";
 import {
-  filterSensorReadings,
   getLatestReadingDate,
   paginateSensorReadings,
   sortSensorReadings
-} from "../logic/sensorDataProcessor.js?v=20261220.7";
+} from "../logic/sensorDataProcessor.js?v=20261220.12";
 import {
   NO_TOWERS_MESSAGE,
   renderTowerSelect,
   resolveSelectedTowerId
 } from "../logic/towerSelection.js";
-import { localIsoDate, shiftLocalDate } from "../logic/towerMonitoringProcessor.js?v=20261220.10";
+import { localIsoDate, shiftLocalDate } from "../logic/towerMonitoringProcessor.js?v=20261220.12";
 import { downloadSensorDataWorkbook } from "../utils/xlsxExporter.js?v=20261220.7";
 
 const PERIOD_COPY = Object.freeze({
@@ -30,8 +32,8 @@ const PERIOD_COPY = Object.freeze({
 });
 
 function formatDisplayDate(value) {
-  const [year, month, day] = value.split("-").map(Number);
-  return `${month}/${day}/${year}`;
+  const [year, month, day] = value.split("-");
+  return `${day}/${month}/${year}`;
 }
 
 function formatNumber(value) {
@@ -81,6 +83,7 @@ export class ListPage {
     this.loading = false;
     this.error = null;
     this.active = false;
+    this.archive = new HistoryRangeLoader(this.service.fetchHistory?.bind(this.service), () => this.render());
     this.filterTouched = false;
     this.pollingTimer = null;
     this.refreshPromise = null;
@@ -180,6 +183,7 @@ export class ListPage {
 
   close() {
     this.active = false;
+    this.archive.clear();
     this.clearPollingTimer();
     this.cancelRefresh();
   }
@@ -233,6 +237,8 @@ export class ListPage {
   }
 
   resetTowerData() {
+    this.archive.clear();
+    this.historyTruncated = false;
     this.unsubscribeReadings?.();
     this.clearPollingTimer();
     this.cancelRefresh();
@@ -253,7 +259,9 @@ export class ListPage {
   acceptReadings(result) {
     this.records = result.readings;
     this.invalidRowCount = result.invalidRows.length;
-    const latestDate = getLatestReadingDate(this.records);
+    this.historyTruncated = result.meta?.truncated === true;
+    const now = Date.now();
+    const latestDate = getLatestReadingDate(this.records.filter(reading => GravityTilt.isPlausibleTimestamp(reading.timestamp, now)));
     if (!this.filterTouched && latestDate) {
       this.selectedDate = latestDate;
       this.customEnd = latestDate;
@@ -333,6 +341,7 @@ export class ListPage {
   }
 
   async refresh({ automatic = false } = {}) {
+    if (!automatic && this.archive.error) this.archive.clear();
     if (!this.selectedTowerId) {
       this.clearPollingTimer();
       this.render();
@@ -403,16 +412,18 @@ export class ListPage {
   }
 
   getFilteredReadings() {
-    const key = [this.period, this.selectedDate, this.customStart, this.customEnd, this.sortField, this.sortDirection].join("|");
-    if (this.filteredCache?.records === this.records && this.filteredCache.key === key) return this.filteredCache.readings;
-    const selectedValue = this.period === "custom"
-      ? { from: this.customStart, to: this.customEnd }
-      : this.period === "day"
-        ? this.selectedDate
-        : this.selectedDate.slice(0, 7);
-    const filtered = filterSensorReadings(this.records, this.period, selectedValue);
+    const range = monitoringRange({ period: this.period, day: this.selectedDate, month: this.selectedDate.slice(0, 7),
+      startDate: this.customStart, endDate: this.customEnd });
+    this.archive.update(this.selectedTowerId, this.active ? range : null, this.records, this.historyTruncated);
+    const records = this.archive.readings(this.records);
+    const now = Date.now();
+    const plausible = records.findLast(reading => GravityTilt.isPlausibleTimestamp(reading.timestamp, now));
+    const key = [range?.from, range?.before, this.sortField, this.sortDirection, plausible?.timestamp].join("|");
+    if (this.filteredCache?.records === records && this.filteredCache.key === key) return this.filteredCache.readings;
+    const filtered = range ? records.filter(reading => reading.timestamp >= range.from && reading.timestamp < range.before &&
+      GravityTilt.isPlausibleTimestamp(reading.timestamp, now)) : [];
     const readings = sortSensorReadings(filtered, this.sortField, this.sortDirection);
-    this.filteredCache = { records: this.records, key, readings };
+    this.filteredCache = { records, key, readings };
     return readings;
   }
 
@@ -426,8 +437,8 @@ export class ListPage {
     this.elements.towerSelect.disabled = (this.registryState.towers || []).length === 0;
     this.elements.refreshButton.disabled = this.loading || !this.selectedTowerId;
     this.elements.refreshButton.classList.toggle("is-loading", this.loading);
-    this.renderError();
     this.renderTable();
+    this.renderError();
   }
 
   renderSortHeaders() {
@@ -442,9 +453,10 @@ export class ListPage {
   }
 
   renderError() {
-    this.elements.errorBanner.hidden = !this.error || !this.selectedTowerId;
-    if (this.error) {
-      this.elements.errorMessage.textContent = this.error;
+    const error = this.error || this.archive.error;
+    this.elements.errorBanner.hidden = !error || !this.selectedTowerId;
+    if (error) {
+      this.elements.errorMessage.textContent = error;
     }
   }
 
@@ -492,7 +504,7 @@ export class ListPage {
       return;
     }
 
-    if (this.loading && this.records.length === 0) {
+    if (this.archive.controller || (this.loading && this.records.length === 0)) {
       this.elements.tableBody.replaceChildren(
         this.createStateRow("loading", "Loading sensor data…", "Validating the latest Google Sheets readings.")
       );
@@ -549,13 +561,14 @@ export class ListPage {
     const batteryCell = this.document.createElement("td");
     const badge = this.document.createElement("span");
     badge.className = `battery-badge ${this.batteryStatus(reading.battery)}`;
-    badge.textContent = `${formatNumber(reading.battery)} V`;
+    badge.textContent = Number.isFinite(reading.battery) ? `${formatNumber(reading.battery)} V` : "—";
     batteryCell.append(badge);
     row.append(batteryCell);
     return row;
   }
 
   batteryStatus(voltage) {
+    if (!Number.isFinite(voltage)) return "unavailable";
     if (voltage < this.batteryThresholds.critical) {
       return "critical";
     }

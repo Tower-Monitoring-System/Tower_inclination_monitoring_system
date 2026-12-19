@@ -16,15 +16,20 @@ export class TowerHistoryService {
     return this.derive(requestedTowerId, result);
   }
 
+  async fetchHistory(towerId, range, signal) {
+    const result = await this.sensorDataService.fetchHistory(towerId, range, signal);
+    return this.derive(towerId, result);
+  }
+
   derive(towerId, result) {
     let byTower = this.derived.get(result.readings);
     if (!byTower) { byTower = new Map(); this.derived.set(result.readings, byTower); }
     let readings = byTower.get(towerId);
     if (!readings) readings = Object.freeze(result.readings.map((reading) => Object.freeze({
       stationId: towerId,
-      tiltX: reading.x,
-      tiltY: reading.y,
-      tiltZ: reading.z,
+      x: reading.x,
+      y: reading.y,
+      z: reading.z,
       battery: reading.battery,
       date: reading.date,
       time: reading.time,

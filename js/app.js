@@ -1,16 +1,16 @@
 import { Dashboard } from "./components/Dashboard.js?v=20261007.1";
 import { DASHBOARD_ACTION } from "./core/constants.js?v=20261220.7";
-import { AlertsPage } from "./pages/alertsPage.js?v=20261220.10";
-import { ListPage } from "./pages/listPage.js?v=20261220.10";
-import { SettingsPage } from "./pages/settingsPage.js?v=20261220.11";
-import { TowersPage } from "./pages/towersPage.js?v=20261220.10";
-import { AlertService } from "./services/alertService.js?v=20261220.10";
+import { AlertsPage } from "./pages/alertsPage.js?v=20261220.12";
+import { ListPage } from "./pages/listPage.js?v=20261220.12";
+import { SettingsPage } from "./pages/settingsPage.js?v=20261220.12";
+import { TowersPage } from "./pages/towersPage.js?v=20261220.12";
+import { AlertService } from "./services/alertService.js?v=20261220.12";
 import { AuthService } from "./services/authService.js?v=20260901.1";
-import { Esp32SettingsAdapter } from "./services/esp32SettingsAdapter.js?v=20261220.7";
+import { Esp32SettingsAdapter } from "./services/esp32SettingsAdapter.js?v=20261220.12";
 import { MqttService } from "./services/mqttService.js?v=20261007.1";
-import { SensorDataService } from "./services/sensorDataService.js?v=20261220.11";
-import { SettingsService } from "./services/settingsService.js?v=20261220.7";
-import { TowerHistoryService } from "./services/towerHistoryService.js?v=20261220.7";
+import { SensorDataService } from "./services/sensorDataService.js?v=20261220.12";
+import { SettingsService } from "./services/settingsService.js?v=20261220.12";
+import { TowerHistoryService } from "./services/towerHistoryService.js?v=20261220.12";
 import { TowerRegistryService } from "./services/towerRegistryService.js?v=20260824.1";
 
 let dashboard;

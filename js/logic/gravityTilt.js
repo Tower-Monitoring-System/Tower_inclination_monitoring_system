@@ -110,14 +110,18 @@ export const GravityTilt = (() => {
     const { components, relativeTiltDegrees } = measurement;
     const { x, y, relativeWarning, relativeCritical } = thresholds;
     const candidates = [
-      ["x", Math.abs(components?.x ?? 0), x, null],
-      ["y", Math.abs(components?.y ?? 0), y, null],
+      ["x", Math.abs(components?.x), x, null],
+      ["y", Math.abs(components?.y), y, null],
       ["relative", relativeTiltDegrees, relativeWarning, relativeCritical]
     ];
     const levels = {};
     let highest = null;
     let priority = -1;
     for (const [axis, value, threshold, criticalThreshold] of candidates) {
+      if (!Number.isFinite(value)) {
+        levels[axis] = "unavailable";
+        continue;
+      }
       // Per-axis limits are Warning only. Critical is decided by the relative vector angle.
       const severity = level(value, threshold, criticalThreshold);
       const rank = severity === "critical" ? 2 : severity === "warning" ? 1 : 0;
@@ -131,12 +135,20 @@ export const GravityTilt = (() => {
     return { ...highest, components, levels };
   }
 
+  function freshThrough(timestamp) {
+    return timestamp + maximumAgeMs;
+  }
+
   function isFresh(timestamp, now) {
-    return isPlausibleTimestamp(timestamp, now) && now - timestamp <= maximumAgeMs;
+    return isPlausibleTimestamp(timestamp, now) && now <= freshThrough(timestamp);
+  }
+
+  function plausibleThrough(now) {
+    return now + futureToleranceMs;
   }
 
   function isPlausibleTimestamp(timestamp, now) {
-    return Number.isFinite(timestamp) && timestamp >= 0 && timestamp <= now + futureToleranceMs;
+    return Number.isFinite(timestamp) && timestamp >= 0 && timestamp <= plausibleThrough(now);
   }
 
   function structuralTiltAt(reading, effectiveFrom, now = Date.now(), effectiveThrough = null) {
@@ -151,5 +163,5 @@ export const GravityTilt = (() => {
     return Date.parse(date + "T" + time + "+07:00");
   }
 
-  return Object.freeze({ defaults, hasAngles, isAngle, gravity, baselineAt, structuralTiltAt, referenceFrame, measure, measureVector, assess, isFresh, isPlausibleTimestamp, timestamp });
+  return Object.freeze({ defaults, hasAngles, isAngle, gravity, baselineAt, structuralTiltAt, referenceFrame, measure, measureVector, assess, isFresh, freshThrough, isPlausibleTimestamp, plausibleThrough, timestamp });
 })();

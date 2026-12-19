@@ -1,9 +1,9 @@
-import { GravityTilt } from "./gravityTilt.js?v=20261220.7";
+import { monitoringRange } from "./monitoringTime.js";
+import { GravityTilt } from "./gravityTilt.js?v=20261220.12";
 
 const ISO_DATE_PATTERN = /^(\d{4})-(\d{2})-(\d{2})$/;
 const LOCAL_DATE_PATTERN = /^(\d{2})\/(\d{2})\/(\d{4})$/;
 const TIME_PATTERN = /^(\d{2}):(\d{2})(?::(\d{2}))?$/;
-const PERIODS = new Set(["day", "month", "custom"]);
 const SORT_FIELDS = new Set(["date", "time"]);
 const SORT_DIRECTIONS = new Set(["ascending", "descending"]);
 
@@ -81,6 +81,11 @@ function normalizeNumber(value, fieldName, minimum, maximum) {
   return parsed;
 }
 
+function optionalMeasurement(value, minimum, maximum) {
+  const parsed = typeof value === "string" && value.trim() ? Number(value.replace(",", ".")) : value;
+  return Number.isFinite(parsed) && parsed >= minimum && parsed <= maximum ? parsed : null;
+}
+
 export function normalizeSensorListRow(rawRow, index = 0) {
   if (!rawRow || typeof rawRow !== "object" || Array.isArray(rawRow)) {
     throw new TypeError("Sensor row must be an object.");
@@ -90,10 +95,8 @@ export function normalizeSensorListRow(rawRow, index = 0) {
   const time = normalizeTime(readField(rawRow, "Time"));
   const x = normalizeNumber(readField(rawRow, "X"), "X", -180, 180);
   const y = normalizeNumber(readField(rawRow, "Y"), "Y", -180, 180);
-  const rawZ = readField(rawRow, "Z");
-  const z = rawZ == null || (typeof rawZ === "string" && !rawZ.trim())
-    ? null : normalizeNumber(rawZ, "Z", -180, 180);
-  const battery = normalizeNumber(readField(rawRow, "Battery"), "Battery", 0, 24);
+  const z = optionalMeasurement(readField(rawRow, "Z"), -180, 180);
+  const battery = optionalMeasurement(readField(rawRow, "Battery"), 0, 24);
 
   return Object.freeze({
     id: `${date.value}T${time.value}-${index}`,
@@ -132,41 +135,22 @@ export function normalizeSensorListPayload(payload, maximumRecords = 20000) {
     throw new TypeError("Every sensor-data row failed validation.");
   }
 
-  return Object.freeze({ readings: Object.freeze(readings), invalidRows: Object.freeze(invalidRows) });
+  const unique = new Map(readings.map(reading => [reading.timestamp, reading]));
+  const chronological = [...unique.values()].sort((first, second) => first.timestamp - second.timestamp);
+  return Object.freeze({ readings: Object.freeze(chronological), invalidRows: Object.freeze(invalidRows) });
 }
 
 export function filterSensorReadings(readings, period, selectedValue) {
-  if (!Array.isArray(readings) || !PERIODS.has(period)) {
-    return [];
-  }
-
-  if (period === "custom") {
-    if (!selectedValue || typeof selectedValue !== "object") {
-      return [];
-    }
-
-    try {
-      const from = normalizeDate(selectedValue.from).value;
-      const to = normalizeDate(selectedValue.to).value;
-      if (from > to) {
-        return [];
-      }
-      return readings.filter((reading) => reading.date >= from && reading.date <= to);
-    } catch {
-      return [];
-    }
-  }
-
-  if (typeof selectedValue !== "string") {
-    return [];
-  }
-  const prefixLength = period === "day" ? 10 : 7;
-  const prefix = selectedValue.slice(0, prefixLength);
-  if (prefix.length !== prefixLength) {
-    return [];
-  }
-
-  return readings.filter((reading) => reading.date.startsWith(prefix));
+  const range = monitoringRange({
+    period,
+    day: selectedValue,
+    month: typeof selectedValue === "string" ? selectedValue.slice(0, 7) : "",
+    startDate: selectedValue?.from,
+    endDate: selectedValue?.to
+  });
+  return Array.isArray(readings) && range
+    ? readings.filter(reading => reading.timestamp >= range.from && reading.timestamp < range.before)
+    : [];
 }
 
 export function sortSensorReadings(readings, field = "date", direction = "descending") {

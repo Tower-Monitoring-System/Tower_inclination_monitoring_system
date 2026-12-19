@@ -31,7 +31,7 @@ Website và Apps Script đánh giá từng mẫu đã được Node lọc. Độ
 | Warning | Từ 0,30° đến dưới 0,75° |
 | Critical | Từ 0,75° |
 
-Các ngưỡng X và Y áp dụng cho hai thành phần góc nghiêng trong mặt phẳng baseline và chỉ kích hoạt Warning. Chỉ góc tương đối có ngưỡng Critical. Ngưỡng tùy chỉnh của Tower được áp dụng từ thời điểm đã lưu. Cảnh báo kết cấu cần baseline đã xác nhận. Xem [thuật toán và quy trình xác nhận baseline](INCLINATION_ALGORITHM.md).
+Các ngưỡng X và Y mặc định là 0,30° mỗi trục và áp dụng cho hai thành phần góc nghiêng trong mặt phẳng baseline và chỉ kích hoạt Warning. Chỉ góc tương đối có ngưỡng Critical. Ngưỡng tùy chỉnh của Tower được áp dụng từ thời điểm đã lưu. Kênh độ nghiêng ở trạng thái **Unavailable** khi mẫu thiếu baseline phù hợp. Điện áp hợp lệ tiếp tục được đánh giá độc lập. Xem [thuật toán và quy trình xác nhận baseline](INCLINATION_ALGORITHM.md).
 
 ### 2.2. Điện áp Pin (Battery Voltage)
 
@@ -154,3 +154,11 @@ Ngoài việc hiển thị trên giao diện người dùng, hệ thống còn t
    * Mức độ nghiêm trọng (`severity`), tổng số lượng lỗi (`alert_count`).
    * Roll, Pitch, Structural Tilt, góc nghiêng tuyệt đối, góc nghiêng tương đối và điện áp pin. Template tùy chỉnh có thể dùng `current_x`, `current_y`, `current_z`, `absolute_tilt` và `relative_tilt`.
 3. **An toàn hệ thống:** Việc gửi email được chạy độc lập sau khi nhả khóa ghi dữ liệu của Google Sheets, đảm bảo không làm gián đoạn hay nghẽn đường truyền dữ liệu LoRa từ trạm phần cứng.
+
+## Bộ lọc và lịch sử Alerts Center
+
+Bộ lọc Day, Month, Year và Custom dùng ngày dân sự tại `Asia/Ho_Chi_Minh`. Có thể kết hợp thời gian với Tower, loại cảnh báo, mức độ và thứ tự. Phiên cảnh báo xuất hiện trong các khoảng mà nó kéo dài. Trạng thái lịch sử chỉ dùng các chuyển mức đã xảy ra đến hết khoảng xem. Mục **Critical** vẫn tìm được phiên đã **Resolved** nếu phiên đã đạt Critical. Mở chi tiết để xem thời điểm phát hiện, chuyển mức, phục hồi và mức cao nhất.
+
+Một mẫu hợp lệ trong ngưỡng cho biết phiên **Resolved**. Khi mất dữ liệu quá cửa sổ 90 phút hoặc đổi phạm vi baseline, phiên đang mở kết thúc ở **Stale** nếu chưa đo được phục hồi. Các thẻ thống kê đếm các phiên phù hợp với bộ lọc. **Live active alerts** lấy từ dữ liệu mới nhất của Tower đang chọn.
+
+Alerts Center dựng sự kiện từ chuỗi mẫu đo, kể cả các trang lịch sử tải theo khoảng thời gian. Thời điểm chuyển mức trong danh sách là thời điểm mẫu đo. Việc gửi thực tế được theo dõi bởi trạng thái và hàng đợi EmailJS trong Apps Script. Endpoint đọc lịch sử không chạy bộ gửi email.

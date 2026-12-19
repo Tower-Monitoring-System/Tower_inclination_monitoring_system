@@ -22,8 +22,8 @@ const flush = () => new Promise(resolve => setImmediate(resolve));
 const row = (time = '10:08:30', x = 2.84) => ({ Date: '2026-10-07', Time: time, X: x, Y: 3.82, Z: .86, Battery: 13.41 });
 const monitoringDefaults = { x: 0.5, y: 0.5, criticalMultiplier: 1.5, relativeWarning: 0.5, relativeCritical: 0.75 };
 const monitoring = { baseline: { x: 0, y: 0, effectiveFrom: Date.parse('2026-10-07T00:00:00+07:00') }, inclination: monitoringDefaults };
-const response = (data = [row()], status = 200, sourceMonitoring = monitoring) => ({ ok: status === 200, status,
-  async json() { return status === 200 ? { ok: true, data, meta: { towerId: 'TWR-01', monitoring: sourceMonitoring } }
+const response = (data = [row()], status = 200, sourceMonitoring = monitoring, towerId = 'TWR-01') => ({ ok: status === 200, status,
+  async json() { return status === 200 ? { ok: true, data, meta: { towerId, monitoring: sourceMonitoring } }
     : { ok: false, error: 'Sensor data source is unavailable.' }; } });
 
 async function harness(fetchImpl) {
@@ -78,7 +78,8 @@ test('different tower loads do not abort or mix each other', async t => {
   const h = await harness(async (_, options) => {
     await flush();
     if (options.signal.aborted) throw new DOMException('Aborted', 'AbortError');
-    return response([row('10:08:30', JSON.parse(options.body).towerId === 'TWR-01' ? 1 : 2)]);
+    const { towerId } = JSON.parse(options.body);
+    return response([row('10:08:30', towerId === 'TWR-01' ? 1 : 2)], 200, monitoring, towerId);
   });
   t.after(() => h.service.destroy());
   const [a, b] = await Promise.all(['TWR-01', 'TWR-02'].map(towerId => h.service.fetchReadings({ towerId })));
@@ -317,4 +318,41 @@ test('publishing saved settings preserves telemetry and does not roll back durin
   const afterRead = await pending;
   assert.equal(afterRead.readings[0].x, 3);
   assert.equal(afterRead.meta.monitoring.settings.revision, 1);
+});
+
+test('selected history follows the exclusive cursor and keeps live readings and settings separate', async t => {
+  const from = Date.parse('2026-10-07T10:00:00+07:00');
+  const before = Date.parse('2026-10-07T11:00:00+07:00');
+  const split = Date.parse('2026-10-07T10:08:20+07:00');
+  const h = await harness(async (_, options) => {
+    const { towerId, range } = JSON.parse(options.body);
+    if (!range) return response();
+    return {
+      ok: true, status: 200,
+      async json() {
+        return { ok: true, meta: { towerId, range, truncated: range.before !== split },
+          data: range.before === split ? [row('10:08:10', 1)] : [row('10:08:30', 3), row('10:08:20', 2)] };
+      }
+    };
+  });
+  t.after(() => h.service.destroy());
+  const live = await h.service.fetchReadings({ towerId: 'TWR-01' });
+  const history = await h.service.fetchHistory('TWR-01', { from, before });
+  assert.deepEqual(history.readings.map(reading => reading.x), [1, 2, 3]);
+  assert.equal(history.meta.monitoring, live.meta.monitoring);
+  assert.deepEqual(h.calls.slice(1).map(({ options }) => JSON.parse(options.body).range), [{ from, before }, { from, before: split }]);
+  assert.equal(await h.service.fetchReadings({ towerId: 'TWR-01' }), live);
+});
+
+test('an unchanged response array becomes eligible as the clock advances', async t => {
+  const { AlertService } = await import('../js/services/alertService.js');
+  const now = Date.parse('2026-10-07T10:08:30+07:00');
+  t.mock.method(Date, 'now', () => now);
+  const h = await harness(() => response([row('10:08:30', 0), row('10:10:00', 3)]));
+  t.after(() => h.service.destroy());
+  const service = new AlertService(h.service);
+  const result = await h.service.fetchReadings({ towerId: 'TWR-01' });
+  assert.equal(service.derive('TWR-01', result).alerts[0].updatedAt, now);
+  Date.now.mock.mockImplementation(() => now + 120000);
+  assert.equal(service.derive('TWR-01', result).alerts[0].updatedAt, now + 90000);
 });

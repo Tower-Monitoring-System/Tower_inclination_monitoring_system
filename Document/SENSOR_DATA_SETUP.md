@@ -78,6 +78,7 @@ Authenticated Web Browser --(HTTPS POST)--> Supabase sensor-data Edge Function
 | `ALERT_INITIAL_Y` | With confirmed baseline | Node Pitch in degrees at baseline. | `3.28` |
 | `ALERT_INITIAL_Z` | No | Verified Node Structural Tilt at baseline, for display. | `3.28` |
 | `ALERT_BASELINE_EFFECTIVE_FROM` | For historical Physical Tilt | Verified start of the current baseline in Vietnam time. | `2026-10-07T08:30:00+07:00` |
+| `SENSOR_NODE_FIRMWARE_FROM:<Tower ID>` | For a verified current Node without a versioned catalog | Confirmed start of the Roll X, Folded Pitch Y, Spatial Tilt Z firmware. | `YYYY-MM-DDTHH:mm:ss+07:00` |
 | `SENSOR_SPATIAL_TILT_FROM` | For explicit legacy Z provenance | Verified time when the current Z convention started on TWR-01. | `2026-10-07T07:00:00+07:00` |
 | `SENSOR_COORDINATE_FROM` | No | Verified start of the current X/Y convention on TWR-01 if separate from Z. | `2026-10-07T07:00:00+07:00` |
 | `SENSOR_MEASUREMENT_PERIODS` | No | JSON array that replaces the default catalog. See [metadata and alert rules](INCLINATION_ALGORITHM.md#metadata-của-các-giai-đoạn-đo). | See [default catalog](../config/measurement-periods.json). |
@@ -196,12 +197,11 @@ The frontend configuration resides in [`js/core/config.js`](../js/core/config.js
   - `pollingIntervalMs`: Background polling interval when the tab is active (default: `15000` / 15 seconds).
   - `cacheTtlMs`: Client-side cache time-to-live (default: `15000`).
   - `pageSize`: Number of rows per page in Sensor Data List (default: `20`).
-  - `maximumRecords`: Maximum historical records requested (default: `20000`).
+  - `maximumRecords`: Maximum unique timestamps per response (default: `20000`). Older timestamps are retrieved by interval and exclusive cursor.
 - `ALERT_CONFIG`:
   - `pageSize`: Alerts table page size (default: `10`).
-  - `maximumAlerts`: Maximum active/historical alerts tracked in memory (default: `5000`).
 
-The authenticated sensor-data response includes read-only monitoring metadata for `TWR-01`. The dashboard uses the Apps Script baseline and inclination thresholds. The browser stores its battery warning preference locally. Deploy the Apps Script and the Supabase Edge Function versions that include monitoring metadata before relying on relative readings in the dashboard.
+The authenticated sensor-data response includes verified measurement periods and saved monitoring settings for the requested Tower. The dashboard uses the Apps Script baseline and inclination thresholds. The browser stores its battery warning preference locally. Deploy the Apps Script and the Supabase Edge Function versions that include monitoring metadata before relying on relative readings in the dashboard.
 
 ---
 
@@ -219,7 +219,9 @@ Deploy the updated `Code.gs` as a new version of the Apps Script deployment that
 
 Add the same `SENSOR_MONITORING_WRITE_SECRET` to Apps Script **Script Properties** and to the Supabase project's **Edge Function Secrets**. Use a separate random value of at least 32 characters. Keep the existing telemetry and read secret in place. The write secret is server-side and is required in addition to the authenticated Supabase owner or operator session. Keep it out of browser files and the Master firmware.
 
-Run **Set baseline** on the Node. In **System Settings → MPU6050 Reference**, select its tower, enter the three reference values, and select **Save**. Apps Script selects the verified measurement period for that tower and applies the new baseline from the next whole second. For TWR-01, the verified legacy X/Y and Spatial Tilt start dates can also establish a new period from the save time. When a new period is needed, the server stores it together with the baseline in one revision. Existing Sheet rows and the interpretation of earlier samples remain intact. **Reload settings** discards the draft and reloads the server’s values.
+Set the verified firmware start in the tower’s backend catalog or in `SENSOR_NODE_FIRMWARE_FROM:<Tower ID>` for a tower without a versioned catalog. Use the installation record to set the date. Keep the paper archive and any previous firmware periods that apply.
+
+Run **Calibrate** then **Set baseline** on the mounted Node. In **System Settings → MPU6050 Reference**, select its Tower, enter Initial X Roll, Initial Y Pitch and Initial Z Structural Tilt, and select **Save MPU6050 settings**. Enter **Baseline set at (UTC+7)** only when the confirmed time is known. The default reference starts in the next whole server second. Confirm that **Reload settings** and a fresh session both show the saved settings. The range query accepts millisecond timestamps as `range.from` (inclusive) and `range.before` (exclusive) and returns the applied bounds in `meta.range`.
 
 **Read current values** loads the selected Tower’s latest complete absolute X/Y/Z sample from its active, verified measurement period and fills the reference draft. It shows the measurement timestamp in Vietnam time. If the latest row is incomplete, it checks earlier rows from the same period. Review the displayed time and pose before selecting **Save**. Saving is a separate action.
 
