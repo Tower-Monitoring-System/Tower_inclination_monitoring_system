@@ -1,77 +1,137 @@
+import { GravityTilt } from "./gravityTilt.js?v=20261220.3";
 
-import { GravityTilt } from "./gravityTilt.js?v=20261220.1";
+export const MeasurementPeriods = (() => {
+  const maximumGapMs = 90 * 60 * 1000;
+  const windowSize = 3;
+  const folded = "roll-folded-pitch";
+  const principal = "roll-principal-pitch";
+  const unknown = "unknown";
+  const structural = "structural-tilt";
+  const ambiguous = { coordinateConvention: unknown };
 
-const MAXIMUM_GAP_MS = 90 * 60 * 1000;
-const WINDOW_SIZE = 3;
+  function normalize(value, towerId) {
+    if (!Array.isArray(value)) return [];
+    return value.flatMap(period => {
+      const { firmware, coordinateConvention, zConvention, aggregation,
+        effectiveFrom, effectiveThrough, baseline } = period ?? {};
+      if (period?.towerId !== towerId || typeof firmware !== "string" || !firmware.trim() ||
+          !Number.isSafeInteger(effectiveFrom) || effectiveFrom < 0 ||
+          !(effectiveThrough === null ||
+            (Number.isSafeInteger(effectiveThrough) && effectiveThrough >= effectiveFrom)) ||
+          ![folded, principal, unknown].includes(coordinateConvention) ||
+          ![structural, unknown].includes(zConvention) ||
+          !["raw", "three-records"].includes(aggregation) ||
+          (aggregation === "three-records" && effectiveThrough === null)) return [];
 
-export function normalizeHistoryPeriods(value, towerId) {
-  if (!Array.isArray(value) || typeof towerId !== "string") return [];
-  return value.flatMap(period => {
-    const { baseline, effectiveFrom, effectiveThrough, zConvention, aggregation } = period ?? {};
-    if (period?.towerId !== towerId || !Number.isSafeInteger(effectiveFrom) || effectiveFrom < 0 ||
-        !Number.isSafeInteger(effectiveThrough) || effectiveThrough < effectiveFrom ||
-        zConvention !== "structural-tilt" || aggregation !== "three-records" ||
-        !GravityTilt.hasAngles(baseline) || !GravityTilt.isAngle(baseline.z) || baseline.z < 0) return [];
-    const { x, y, z } = baseline;
-    return [{ towerId, effectiveFrom, effectiveThrough, baseline: { x, y, z }, zConvention, aggregation }];
-  });
-}
-
-function historyPeriodAt(periods, reading) {
-  let match = null;
-  for (const period of periods) {
-    if (period.towerId !== reading.stationId || reading.timestamp < period.effectiveFrom ||
-        reading.timestamp > period.effectiveThrough) continue;
-    if (match) return null; // Overlapping references cannot establish which calibration produced the sample.
-    match = period;
+      const verifiedBaseline = coordinateReading(baseline, coordinateConvention)
+        ? { x: baseline.x, y: baseline.y,
+            ...(zConvention === structural && GravityTilt.isAngle(baseline.z) && baseline.z >= 0 ? { z: baseline.z } : {}) }
+        : null;
+      return [{ towerId, firmware: firmware.trim(), coordinateConvention, zConvention, aggregation,
+        effectiveFrom, effectiveThrough, baseline: verifiedBaseline }];
+    });
   }
-  return match;
-}
 
-function wrapDegrees180(value) {
-  if (value >= -180 && value < 180) return value;
-  return (((value + 180) % 360 + 360) % 360) - 180;
-}
-
-function averageWrappedAxis(window, axis, reference) {
-  let last = reference;
-  let sum = 0;
-  for (const reading of window) {
-    last += wrapDegrees180(reading[axis] - last);
-    sum += last;
+  function coordinateReading(reading, convention) {
+    if (!GravityTilt.hasAngles(reading) || convention === unknown) return null;
+    if (convention === principal) return Math.abs(reading.y) <= 90 ? { x: reading.x, y: -reading.y } : null;
+    return reading;
   }
-  return wrapDegrees180(sum / window.length);
-}
 
-export function projectHistoricalReadings(readings, periods, now) {
-  if (!periods?.length) return readings;
-  const windowsByTower = new Map();
-  return [...readings].sort((a, b) => a.timestamp - b.timestamp).map(reading => {
-    const period = historyPeriodAt(periods, reading);
-    if (!period || !GravityTilt.isPlausibleTimestamp(reading.timestamp, now)) {
-      windowsByTower.delete(reading.stationId);
-      return reading;
+  function periodAt(periods, towerId, timestamp) {
+    let match = null;
+    for (const period of periods ?? []) {
+      if (period.towerId !== towerId || timestamp < period.effectiveFrom ||
+          (period.effectiveThrough !== null && timestamp > period.effectiveThrough)) continue;
+      if (match) return ambiguous; // Overlap cannot establish which firmware or baseline applies.
+      match = period;
     }
+    return match;
+  }
 
-    const z = GravityTilt.structuralTiltAt(reading, period.effectiveFrom, now, period.effectiveThrough);
-    if (!GravityTilt.hasAngles(reading) || z === null) {
-      windowsByTower.delete(reading.stationId);
-      return { ...reading, historyPeriod: period, z: null };
-    }
-    let state = windowsByTower.get(reading.stationId);
-    if (state?.period !== period || reading.timestamp - state.window.at(-1).timestamp > MAXIMUM_GAP_MS) {
-      state = { period, window: [] };
-      windowsByTower.set(reading.stationId, state);
-    }
-    const { window } = state;
-    window.push(reading);
-    if (window.length > WINDOW_SIZE) window.shift();
+  function policyAt(reading, configuration, now, towerId) {
+    const timestamp = reading.timestamp;
+    const period = periodAt(configuration.measurementPeriods, towerId, timestamp);
+    if (period) return period;
+
+    if (configuration.towerId && configuration.towerId !== towerId) return ambiguous;
+    const baseline = GravityTilt.baselineAt(configuration.baseline, timestamp, now);
+    const xyFrom = configuration.coordinateFrom ?? configuration.spatialTiltFrom;
+    const coordinateConvention = baseline || GravityTilt.isFresh(timestamp, now) ||
+      (Number.isFinite(xyFrom) && timestamp >= xyFrom) ? folded : unknown;
+    return { baseline, coordinateConvention, effectiveFrom: configuration.spatialTiltFrom,
+      zConvention: Number.isFinite(configuration.spatialTiltFrom) ? structural : unknown };
+  }
+
+  function evaluate(reading, configuration, now, towerId) {
+    if (!GravityTilt.isPlausibleTimestamp(reading?.timestamp, now)) return {};
+    const policy = policyAt(reading, configuration, now, towerId);
+    const angles = coordinateReading(reading, policy.coordinateConvention);
+    const baseline = coordinateReading(policy.baseline, policy.coordinateConvention);
+    const frame = GravityTilt.referenceFrame(baseline);
+    const currentVector = GravityTilt.gravity(angles);
+    const orientation = GravityTilt.measureVector(currentVector, frame);
     return {
-      ...reading,
-      x: averageWrappedAxis(window, "x", period.baseline.x),
-      y: averageWrappedAxis(window, "y", period.baseline.y),
-      z: window.reduce((sum, sample) => sum + sample.z, 0) / window.length,
-      historyPeriod: period
+      scope: policy.firmware ? policy : policy.coordinateConvention === unknown ? ambiguous : baseline,
+      orientation,
+      currentVector,
+      baselineVector: frame?.vertical ?? null,
+      assessment: configuration.inclination ? GravityTilt.assess(orientation, configuration.inclination) : null,
+      structuralTiltDegrees: policy.zConvention === structural
+        ? GravityTilt.structuralTiltAt(reading, policy.effectiveFrom, now, policy.effectiveThrough) : null
     };
-  });
-}
+  }
+
+  function wrapDegrees180(value) {
+    return value >= -180 && value < 180 ? value : (((value + 180) % 360 + 360) % 360) - 180;
+  }
+
+  function averageWrappedAxis(window, axis) {
+    let last = window[0][axis];
+    let sum = last;
+    for (let index = 1; index < window.length; index += 1) {
+      last += wrapDegrees180(window[index][axis] - last);
+      sum += last;
+    }
+    return wrapDegrees180(sum / window.length);
+  }
+
+  function canReplay(period, now) {
+    return period?.aggregation === "three-records" && period.effectiveThrough < now &&
+      !GravityTilt.isFresh(period.effectiveThrough, now);
+  }
+
+  function archiveRevision(periods, now) {
+    return periods?.filter(period => canReplay(period, now)).length ?? 0;
+  }
+
+  function projectHistoricalReadings(readings, periods, now, defaultTowerId) {
+    if (!archiveRevision(periods, now)) return readings;
+    const windows = new Map();
+    return readings.map(reading => {
+      const towerId = reading.stationId || reading.towerId || defaultTowerId;
+      const period = periodAt(periods, towerId, reading.timestamp);
+      if (!canReplay(period, now) || !GravityTilt.isPlausibleTimestamp(reading.timestamp, now) ||
+          !coordinateReading(reading, period.coordinateConvention)) {
+        windows.delete(towerId);
+        return reading;
+      }
+      let state = windows.get(towerId);
+      if (state?.period !== period || reading.timestamp - state.window.at(-1).timestamp > maximumGapMs ||
+          reading.timestamp < state.window.at(-1).timestamp) {
+        state = { period, window: [] };
+        windows.set(towerId, state);
+      }
+      const { window } = state;
+      window.push(reading);
+      if (window.length > windowSize) window.shift();
+      const hasVerifiedZ = period.zConvention === structural &&
+        window.every(item => GravityTilt.isAngle(item.z) && item.z >= 0);
+      return { ...reading, x: averageWrappedAxis(window, "x"), y: averageWrappedAxis(window, "y"),
+        z: hasVerifiedZ ? window.reduce((sum, item) => sum + item.z, 0) / window.length : null,
+        averageSampleCount: window.length };
+    });
+  }
+
+  return Object.freeze({ normalize, evaluate, archiveRevision, projectHistoricalReadings });
+})();

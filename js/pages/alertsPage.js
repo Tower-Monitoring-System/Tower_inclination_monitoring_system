@@ -1,10 +1,10 @@
-import { ALERT_CONFIG } from "../core/config.js?v=20261220.1";
-import { ALERT_SEVERITY, ALERT_STATUS, ALERT_TYPE } from "../core/constants.js?v=20261220.1";
+import { ALERT_CONFIG } from "../core/config.js?v=20261220.3";
+import { ALERT_SEVERITY, ALERT_STATUS, ALERT_TYPE } from "../core/constants.js?v=20261220.3";
 import {
   filterAndSortAlerts,
   paginateAlerts,
   summarizeAlerts
-} from "../logic/alertProcessor.js?v=20261220.1";
+} from "../logic/alertProcessor.js?v=20261220.3";
 import {
   NO_TOWERS_MESSAGE,
   renderTowerSelect,

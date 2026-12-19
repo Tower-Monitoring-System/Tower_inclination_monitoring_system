@@ -2,9 +2,11 @@ import {
   ALERT_SEVERITY,
   ALERT_STATUS,
   ALERT_TYPE
-} from "../core/constants.js?v=20261220.1";
-import { createAlertConfiguration } from "../core/settingsDefaults.js?v=20261220.1";
-import { GravityTilt } from "./gravityTilt.js?v=20261220.1";
+} from "../core/constants.js?v=20261220.3";
+import { createAlertConfiguration } from "../core/settingsDefaults.js?v=20261220.3";
+import { GravityTilt } from "./gravityTilt.js?v=20261220.3";
+
+import { MeasurementPeriods } from "./historyPeriods.js";
 
 const VALID_TYPES = new Set(["all", ...Object.values(ALERT_TYPE)]);
 const VALID_SEVERITIES = new Set(["all", ...Object.values(ALERT_SEVERITY)]);
@@ -115,17 +117,27 @@ export function createAlertsFromReadings(readings, options = {}) {
     ? options.maximumAlerts
     : 5000;
   const openAlerts = new Map();
+  const inclinationScopes = new Map();
   const alerts = [];
 
   const now = options.now ?? Date.now();
-  uniqueChronologicalReadings(readings, now).forEach((reading) => {
+  const chronological = uniqueChronologicalReadings(readings, now);
+  const projected = MeasurementPeriods.projectHistoricalReadings(chronological, configuration.measurementPeriods, now, defaultTowerId);
+  projected.forEach((reading) => {
     const towerId = typeof reading.towerId === "string" && reading.towerId.trim()
       ? reading.towerId.trim()
       : defaultTowerId;
-    const baseline = GravityTilt.baselineAt(configuration.baseline, reading.timestamp, now);
-    const inclination = baseline && configuration.inclination
-      ? GravityTilt.assess(GravityTilt.measure(reading, GravityTilt.referenceFrame(baseline)), configuration.inclination)
-      : null;
+    const { assessment: inclination, scope } = MeasurementPeriods.evaluate(reading, configuration, now, towerId);
+    const archived = Boolean(reading.averageSampleCount);
+    const previous = inclinationScopes.get(towerId);
+    if (!previous || previous.scope !== scope || previous.archived !== archived) {
+      // A change of reference is not a recovery or continuation of the previous alert.
+      const key = `${towerId}|${ALERT_TYPE.INCLINATION}`;
+      const open = openAlerts.get(key);
+      if (open) open.status = ALERT_STATUS.STALE;
+      openAlerts.delete(key);
+      inclinationScopes.set(towerId, { scope, archived });
+    }
     const measurements = [];
     if (Number.isFinite(reading.battery)) {
       measurements.push({

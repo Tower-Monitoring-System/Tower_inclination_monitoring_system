@@ -1,4 +1,4 @@
-import { CHART_CONSTANTS } from "../core/constants.js?v=20261220.1";
+import { CHART_CONSTANTS } from "../core/constants.js?v=20261220.3";
 
 const COLORS = Object.freeze({
   x: "#176ff2",
@@ -23,7 +23,7 @@ const VIEW = Object.freeze({
 function viewModelSignature(viewModel) {
   return JSON.stringify([viewModel?.station?.id, viewModel?.latest?.timestamp, viewModel?.currentVector,
     viewModel?.baselineVector, viewModel?.relativeTiltDegrees, viewModel?.directionRadians,
-    viewModel?.latest?.historyPeriod?.aggregation, viewModel?.readingStatus]);
+    viewModel?.latest?.averageSampleCount, viewModel?.readingStatus]);
 }
 
 function clamp(value, minimum, maximum) {
@@ -251,7 +251,7 @@ export class TowerVectorChart {
       return;
     }
     if (!this.viewModel?.currentVector) {
-      this.showFallback("No valid X/Y reading in this period.");
+      this.showFallback("No verified X/Y orientation in this period.");
       return;
     }
 
@@ -528,7 +528,7 @@ export class TowerVectorChart {
 
   drawTiltTag(context, width, height, actualEnd, color) {
     const { relativeTiltDegrees, absoluteTiltDegrees, latest } = this.viewModel;
-    const tiltLabel = latest?.historyPeriod && Number.isFinite(latest.z) ? "Avg tilt" : "Physical tilt";
+    const tiltLabel = latest?.averageSampleCount ? "Avg tilt" : "Physical tilt";
     const text = Number.isFinite(relativeTiltDegrees)
       ? `${tiltLabel} ${relativeTiltDegrees.toFixed(2)}°`
       : `From +Z ${absoluteTiltDegrees.toFixed(2)}°`;

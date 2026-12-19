@@ -126,6 +126,25 @@ test('fallback requests, empty sheets, and native Sheet dates and numeric times 
   assert.deepEqual(h.read().data, [{ Date: '2026-10-07', Time: '09:00:00', X: 1, Y: 2, Z: 3, Battery: 13.2 }]);
 });
 
+test('a configured metadata catalog replaces seed periods without applying another tower’s baseline', () => {
+  const h = harness([sample(1)]);
+  h.properties.SENSOR_MEASUREMENT_PERIODS = JSON.stringify([{
+    towerId: "TWR-01", firmware: "rev-b", effectiveFrom: "2026-10-07T08:30:00+07:00", effectiveThrough: null,
+    coordinateConvention: "roll-principal-pitch", zConvention: "unknown", aggregation: "raw",
+    baseline: { x: 2, y: -3, z: 12 }
+  }, {
+    towerId: "TWR-02", firmware: "rev-c", effectiveFrom: "2026-10-07T08:30:00+07:00", effectiveThrough: null,
+    coordinateConvention: "unknown", zConvention: "unknown", aggregation: "raw", baseline: null
+  }]);
+  const metadata = h.read().meta.monitoring;
+  assert.equal(metadata.baseline, null);
+  assert.equal(metadata.measurementPeriods.length, 1);
+  assert.equal(metadata.measurementPeriods[0].firmware, "rev-b");
+  assert.deepEqual(metadata.measurementPeriods[0].baseline, { x: 2, y: -3 });
+  h.properties.SENSOR_MEASUREMENT_PERIODS = 'broken';
+  assert.equal(h.read().meta.monitoring.measurementPeriods, undefined);
+});
+
 test('authorized reads expose the confirmed baseline and export distinct start times for baseline and Z', () => {
   const h = harness([['2026-10-07', '09:00:00', 3, -2, 179, 13.2]]);
   Object.assign(h.properties, {
@@ -143,8 +162,8 @@ test('authorized reads expose the confirmed baseline and export distinct start t
   assert.deepEqual(confirmed.meta.monitoring, {
     baseline: { x: 0, y: 0, z: 12, effectiveFrom: Date.parse("2026-10-07T08:30:00+07:00") },
     spatialTiltFrom: Date.parse("2026-10-07T07:00:00+07:00"),
-    historyPeriods: [{
-      towerId: "TWR-01",
+    measurementPeriods: [{
+      towerId: "TWR-01", firmware: "field-build-unversioned", coordinateConvention: "roll-folded-pitch",
       effectiveFrom: Date.parse("2026-09-08T14:03:33+07:00"),
       effectiveThrough: Date.parse("2026-09-11T08:03:34+07:00"),
       baseline: { x: 0.08, y: 0.14, z: 0.16 },

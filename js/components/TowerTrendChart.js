@@ -1,4 +1,4 @@
-import { CHART_CONSTANTS } from "../core/constants.js?v=20261220.1";
+import { CHART_CONSTANTS } from "../core/constants.js?v=20261220.3";
 
 function clamp(value, minimum, maximum) {
   return Math.min(maximum, Math.max(minimum, value));
@@ -173,9 +173,12 @@ export class TowerTrendChart {
     const chartHeight = Math.max(1, height - padding.top - padding.bottom);
     const range = roundedRange(this.readings);
     const ySpan = range.maximum - range.minimum;
-    const xAt = (index) => padding.left + (index / Math.max(1, this.readings.length - 1)) * chartWidth;
+    const firstTimestamp = this.readings[0].timestamp;
+    const duration = this.readings.at(-1).timestamp - firstTimestamp;
+    const timeToX = timestamp => padding.left + (duration ? (timestamp - firstTimestamp) / duration * chartWidth : chartWidth / 2);
+    const xAt = index => timeToX(this.readings[index].timestamp);
     const yAt = (value) => padding.top + ((range.maximum - value) / ySpan) * chartHeight;
-    this.metrics = { padding, chartWidth, chartHeight, xAt, yAt };
+    this.metrics = { padding, chartWidth, chartHeight, xAt, firstTimestamp, duration };
 
     context.font = '10px Inter, "Segoe UI", sans-serif';
     context.textBaseline = "middle";
@@ -197,10 +200,9 @@ export class TowerTrendChart {
 
     const labelCount = Math.min(6, this.readings.length);
     for (let index = 0; index < labelCount; index += 1) {
-      const readingIndex = Math.round((index / Math.max(1, labelCount - 1)) * (this.readings.length - 1));
-      const reading = this.readings[readingIndex];
-      const x = xAt(readingIndex);
-      const date = new Date(reading.timestamp);
+      const timestamp = firstTimestamp + (index / Math.max(1, labelCount - 1)) * duration;
+      const x = timeToX(timestamp);
+      const date = new Date(timestamp);
       const label = this.period === "day" ? AXIS_TIME.format(date) : AXIS_DATE.format(date);
       context.fillStyle = "#728198";
       context.textAlign = index === 0 ? "left" : index === labelCount - 1 ? "right" : "center";
@@ -270,14 +272,26 @@ export class TowerTrendChart {
       this.clearHover();
       return;
     }
-    const index = clamp(
-      Math.round((relativeX / this.metrics.chartWidth) * Math.max(0, this.readings.length - 1)),
-      0,
-      this.readings.length - 1
-    );
+    const timestamp = this.metrics.firstTimestamp + relativeX / this.metrics.chartWidth * this.metrics.duration;
+    const index = this.nearestReading(timestamp);
     this.hoverIndex = index;
     this.draw();
     this.showTooltip(index, pointerX, event.clientY - rect.top);
+  }
+
+  nearestReading(timestamp) {
+    let first = 0;
+    let last = this.readings.length - 1;
+    while (first < last) {
+      const mid = Math.floor((first + last) / 2);
+      if (this.readings[mid].timestamp < timestamp) first = mid + 1;
+      else last = mid;
+    }
+    // Pick the nearest actual sample even when several samples occupy a narrow part of the time axis.
+    if (first > 0 && timestamp - this.readings[first - 1].timestamp <= this.readings[first].timestamp - timestamp) {
+      return first - 1;
+    }
+    return first;
   }
 
   handleKeyboard(event) {

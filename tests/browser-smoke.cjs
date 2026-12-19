@@ -19,7 +19,7 @@ const sdk = `export function createClient() {
   }; } };
 }`;
 new (require('node:vm').Script)(sdk.replace('export function', 'function'));
-const monitoring = { baseline: { x: 0, y: 0 },
+const monitoring = { baseline: { x: 0, y: 0 }, spatialTiltFrom: Date.parse("2026-10-07T00:00:00+07:00"),
   inclination: { x: 0.5, y: 0.5, criticalMultiplier: 1.5, relativeWarning: 0.5, relativeCritical: 0.75 } };
 const contentTypes = {
   '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css',
@@ -48,8 +48,8 @@ const initialRows = [
     path.join(__dirname, 'read-paper-workbook.py')
   ], { encoding: 'utf8' }));
   const appsScript = await fs.readFile(path.join(root, 'google-apps-script', 'Code.gs'), 'utf8');
-  monitoring.historyPeriods = JSON.parse(vm.runInNewContext(
-    appsScript + '\nJSON.stringify(getVerifiedHistoryPeriods_("TWR-01"));'
+  monitoring.measurementPeriods = JSON.parse(vm.runInNewContext(
+    appsScript + '\nJSON.stringify(getMeasurementPeriods_({ getProperty: () => null }, "TWR-01"));'
   ));
   let browser;
   let page;

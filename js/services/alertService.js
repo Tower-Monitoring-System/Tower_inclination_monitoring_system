@@ -1,8 +1,10 @@
-import { ALERT_STATUS } from "../core/constants.js?v=20261220.1";
-import { GravityTilt } from "../logic/gravityTilt.js?v=20261220.1";
-import { createAlertConfiguration } from "../core/settingsDefaults.js?v=20261220.1";
-import { ALERT_CONFIG } from "../core/config.js?v=20261220.1";
-import { createAlertsFromReadings, summarizeAlerts } from "../logic/alertProcessor.js?v=20261220.1";
+import { ALERT_STATUS } from "../core/constants.js?v=20261220.3";
+import { GravityTilt } from "../logic/gravityTilt.js?v=20261220.3";
+import { createAlertConfiguration } from "../core/settingsDefaults.js?v=20261220.3";
+import { ALERT_CONFIG } from "../core/config.js?v=20261220.3";
+import { createAlertsFromReadings, summarizeAlerts } from "../logic/alertProcessor.js?v=20261220.3";
+
+import { MeasurementPeriods } from "../logic/historyPeriods.js";
 
 export class AlertService {
   constructor(sensorDataService, options = {}) {
@@ -28,18 +30,19 @@ export class AlertService {
     const monitoring = result.meta?.monitoring;
     const configuration = this.settingsService?.getAlertConfiguration(monitoring)
       ?? createAlertConfiguration(undefined, monitoring);
-    const settingsKey = JSON.stringify(configuration);
+    const now = Date.now();
+    const settingsKey = JSON.stringify([configuration, MeasurementPeriods.archiveRevision(configuration.measurementPeriods, now)]);
     const cached = this.derived.get(towerId);
     const alerts = cached?.readings === result.readings && cached.settingsKey === settingsKey
       ? cached.alerts : createAlertsFromReadings(result.readings, {
       defaultTowerId: towerId,
       maximumAlerts: this.config.maximumAlerts,
+      now,
       configuration
     });
     this.derived.delete(towerId);
     this.derived.set(towerId, { readings: result.readings, settingsKey, alerts });
     if (this.derived.size > 8) this.derived.delete(this.derived.keys().next().value);
-    const now = Date.now();
     const datedAlerts = Object.freeze(alerts.map(alert => {
       if (alert.status !== ALERT_STATUS.ACTIVE || GravityTilt.isFresh(alert.updatedAt, now)) return alert;
       return Object.freeze({ ...alert, status: ALERT_STATUS.STALE });

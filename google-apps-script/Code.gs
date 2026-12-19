@@ -69,7 +69,10 @@ const GravityTilt = (() => {
   }
 
   function measure(reading, frame = null) {
-    const current = gravity(reading);
+    return measureVector(gravity(reading), frame);
+  }
+
+  function measureVector(current, frame = null) {
     if (!current) return null;
     const absoluteTiltDegrees = Math.atan2(Math.hypot(current.x, current.y), current.z) * degreesPerRadian;
     if (!frame) return { absoluteTiltDegrees, relativeTiltDegrees: null, directionRadians: null, components: null };
@@ -139,7 +142,7 @@ const GravityTilt = (() => {
   function structuralTiltAt(reading, effectiveFrom, now = Date.now(), effectiveThrough = null) {
     if (!isAngle(reading?.z) || reading.z < 0 || !isPlausibleTimestamp(reading.timestamp, now)) return null;
     if (Number.isFinite(effectiveThrough) && reading.timestamp > effectiveThrough) return null;
-    const known = Number.isFinite(effectiveFrom) ? reading.timestamp >= effectiveFrom : isFresh(reading.timestamp, now);
+    const known = Number.isFinite(effectiveFrom) && reading.timestamp >= effectiveFrom;
     return known ? reading.z : null;
   }
 
@@ -148,9 +151,166 @@ const GravityTilt = (() => {
     return Date.parse(date + "T" + time + "+07:00");
   }
 
-  return Object.freeze({ defaults, hasAngles, isAngle, gravity, baselineAt, structuralTiltAt, referenceFrame, measure, assess, isFresh, isPlausibleTimestamp, timestamp });
+  return Object.freeze({ defaults, hasAngles, isAngle, gravity, baselineAt, structuralTiltAt, referenceFrame, measure, measureVector, assess, isFresh, isPlausibleTimestamp, timestamp });
 })();
 // END GENERATED GRAVITY TILT
+
+// BEGIN GENERATED MEASUREMENT METADATA
+const MeasurementPeriods = (() => {
+  const maximumGapMs = 90 * 60 * 1000;
+  const windowSize = 3;
+  const folded = "roll-folded-pitch";
+  const principal = "roll-principal-pitch";
+  const unknown = "unknown";
+  const structural = "structural-tilt";
+  const ambiguous = { coordinateConvention: unknown };
+
+  function normalize(value, towerId) {
+    if (!Array.isArray(value)) return [];
+    return value.flatMap(period => {
+      const { firmware, coordinateConvention, zConvention, aggregation,
+        effectiveFrom, effectiveThrough, baseline } = period ?? {};
+      if (period?.towerId !== towerId || typeof firmware !== "string" || !firmware.trim() ||
+          !Number.isSafeInteger(effectiveFrom) || effectiveFrom < 0 ||
+          !(effectiveThrough === null ||
+            (Number.isSafeInteger(effectiveThrough) && effectiveThrough >= effectiveFrom)) ||
+          ![folded, principal, unknown].includes(coordinateConvention) ||
+          ![structural, unknown].includes(zConvention) ||
+          !["raw", "three-records"].includes(aggregation) ||
+          (aggregation === "three-records" && effectiveThrough === null)) return [];
+
+      const verifiedBaseline = coordinateReading(baseline, coordinateConvention)
+        ? { x: baseline.x, y: baseline.y,
+            ...(zConvention === structural && GravityTilt.isAngle(baseline.z) && baseline.z >= 0 ? { z: baseline.z } : {}) }
+        : null;
+      return [{ towerId, firmware: firmware.trim(), coordinateConvention, zConvention, aggregation,
+        effectiveFrom, effectiveThrough, baseline: verifiedBaseline }];
+    });
+  }
+
+  function coordinateReading(reading, convention) {
+    if (!GravityTilt.hasAngles(reading) || convention === unknown) return null;
+    if (convention === principal) return Math.abs(reading.y) <= 90 ? { x: reading.x, y: -reading.y } : null;
+    return reading;
+  }
+
+  function periodAt(periods, towerId, timestamp) {
+    let match = null;
+    for (const period of periods ?? []) {
+      if (period.towerId !== towerId || timestamp < period.effectiveFrom ||
+          (period.effectiveThrough !== null && timestamp > period.effectiveThrough)) continue;
+      if (match) return ambiguous; // Overlap cannot establish which firmware or baseline applies.
+      match = period;
+    }
+    return match;
+  }
+
+  function policyAt(reading, configuration, now, towerId) {
+    const timestamp = reading.timestamp;
+    const period = periodAt(configuration.measurementPeriods, towerId, timestamp);
+    if (period) return period;
+
+    if (configuration.towerId && configuration.towerId !== towerId) return ambiguous;
+    const baseline = GravityTilt.baselineAt(configuration.baseline, timestamp, now);
+    const xyFrom = configuration.coordinateFrom ?? configuration.spatialTiltFrom;
+    const coordinateConvention = baseline || GravityTilt.isFresh(timestamp, now) ||
+      (Number.isFinite(xyFrom) && timestamp >= xyFrom) ? folded : unknown;
+    return { baseline, coordinateConvention, effectiveFrom: configuration.spatialTiltFrom,
+      zConvention: Number.isFinite(configuration.spatialTiltFrom) ? structural : unknown };
+  }
+
+  function evaluate(reading, configuration, now, towerId) {
+    if (!GravityTilt.isPlausibleTimestamp(reading?.timestamp, now)) return {};
+    const policy = policyAt(reading, configuration, now, towerId);
+    const angles = coordinateReading(reading, policy.coordinateConvention);
+    const baseline = coordinateReading(policy.baseline, policy.coordinateConvention);
+    const frame = GravityTilt.referenceFrame(baseline);
+    const currentVector = GravityTilt.gravity(angles);
+    const orientation = GravityTilt.measureVector(currentVector, frame);
+    return {
+      scope: policy.firmware ? policy : policy.coordinateConvention === unknown ? ambiguous : baseline,
+      orientation,
+      currentVector,
+      baselineVector: frame?.vertical ?? null,
+      assessment: configuration.inclination ? GravityTilt.assess(orientation, configuration.inclination) : null,
+      structuralTiltDegrees: policy.zConvention === structural
+        ? GravityTilt.structuralTiltAt(reading, policy.effectiveFrom, now, policy.effectiveThrough) : null
+    };
+  }
+
+  function wrapDegrees180(value) {
+    return value >= -180 && value < 180 ? value : (((value + 180) % 360 + 360) % 360) - 180;
+  }
+
+  function averageWrappedAxis(window, axis) {
+    let last = window[0][axis];
+    let sum = last;
+    for (let index = 1; index < window.length; index += 1) {
+      last += wrapDegrees180(window[index][axis] - last);
+      sum += last;
+    }
+    return wrapDegrees180(sum / window.length);
+  }
+
+  function canReplay(period, now) {
+    return period?.aggregation === "three-records" && period.effectiveThrough < now &&
+      !GravityTilt.isFresh(period.effectiveThrough, now);
+  }
+
+  function archiveRevision(periods, now) {
+    return periods?.filter(period => canReplay(period, now)).length ?? 0;
+  }
+
+  function projectHistoricalReadings(readings, periods, now, defaultTowerId) {
+    if (!archiveRevision(periods, now)) return readings;
+    const windows = new Map();
+    return readings.map(reading => {
+      const towerId = reading.stationId || reading.towerId || defaultTowerId;
+      const period = periodAt(periods, towerId, reading.timestamp);
+      if (!canReplay(period, now) || !GravityTilt.isPlausibleTimestamp(reading.timestamp, now) ||
+          !coordinateReading(reading, period.coordinateConvention)) {
+        windows.delete(towerId);
+        return reading;
+      }
+      let state = windows.get(towerId);
+      if (state?.period !== period || reading.timestamp - state.window.at(-1).timestamp > maximumGapMs ||
+          reading.timestamp < state.window.at(-1).timestamp) {
+        state = { period, window: [] };
+        windows.set(towerId, state);
+      }
+      const { window } = state;
+      window.push(reading);
+      if (window.length > windowSize) window.shift();
+      const hasVerifiedZ = period.zConvention === structural &&
+        window.every(item => GravityTilt.isAngle(item.z) && item.z >= 0);
+      return { ...reading, x: averageWrappedAxis(window, "x"), y: averageWrappedAxis(window, "y"),
+        z: hasVerifiedZ ? window.reduce((sum, item) => sum + item.z, 0) / window.length : null,
+        averageSampleCount: window.length };
+    });
+  }
+
+  return Object.freeze({ normalize, evaluate, archiveRevision, projectHistoricalReadings });
+})();
+// END GENERATED MEASUREMENT METADATA
+
+// BEGIN GENERATED MEASUREMENT PERIODS
+const DEFAULT_MEASUREMENT_PERIODS = [
+  {
+    "towerId": "TWR-01",
+    "firmware": "field-build-unversioned",
+    "coordinateConvention": "roll-folded-pitch",
+    "zConvention": "structural-tilt",
+    "aggregation": "three-records",
+    "effectiveFrom": "2026-09-08T14:03:33+07:00",
+    "effectiveThrough": "2026-09-11T08:03:34+07:00",
+    "baseline": {
+      "x": 0.08,
+      "y": 0.14,
+      "z": 0.16
+    }
+  }
+];
+// END GENERATED MEASUREMENT PERIODS
 
 var REQUIRED_HEADERS = Object.freeze(["Date", "Time", "X", "Y", "Z", "Battery"]);
 var MAXIMUM_ROWS = 20000;
@@ -182,6 +342,8 @@ var ALERT_INITIAL_Y_PROPERTY = "ALERT_INITIAL_Y";
 var ALERT_INITIAL_Z_PROPERTY = "ALERT_INITIAL_Z";
 var ALERT_BASELINE_EFFECTIVE_FROM_PROPERTY = "ALERT_BASELINE_EFFECTIVE_FROM";
 var SENSOR_SPATIAL_TILT_FROM_PROPERTY = "SENSOR_SPATIAL_TILT_FROM";
+var SENSOR_COORDINATE_FROM_PROPERTY = "SENSOR_COORDINATE_FROM";
+var SENSOR_MEASUREMENT_PERIODS_PROPERTY = "SENSOR_MEASUREMENT_PERIODS";
 var ALERT_BASELINE_CONFIRMED_PROPERTY = "ALERT_BASELINE_CONFIRMED";
 var ALERT_TILT_X_PROPERTY = "ALERT_TILT_X";
 var ALERT_TILT_Y_PROPERTY = "ALERT_TILT_Y";
@@ -344,17 +506,7 @@ function doPost(event) {
 
     var resolvedTowerId = requestedTower.provided ? requestedTower.value : sheet.getName();
 
-    var monitoring = null;
-    if (resolvedTowerId === TELEMETRY_TOWER_ID) {
-      try {
-        monitoring = getInclinationConfig_(snapshotScriptProperties_(properties));
-      } catch (error) {
-        // Keep history available when an operator has to correct Script Properties.
-        console.warn("[ALERT][CONFIG] " + error.message);
-      }
-    }
-    var historyPeriods = getVerifiedHistoryPeriods_(resolvedTowerId);
-    if (historyPeriods.length) monitoring = { ...monitoring, historyPeriods: historyPeriods };
+    var monitoring = getInclinationConfig_(snapshotScriptProperties_(properties), resolvedTowerId);
     var lastRow = sheet.getLastRow();
     var lastColumn = sheet.getLastColumn();
     if (lastRow < 1 || lastColumn < 1) {
@@ -1759,36 +1911,42 @@ function loadLatestSheetAlertReadings_(config) {
   return { latestReading: latestReading, validRows: validRows, rejectedRows: rejectedRows };
 }
 
-function getVerifiedHistoryPeriods_(towerId) {
-  // Workbook TWR-01 rows 2–68 identify the field run before the next measurement regime.
-  return towerId === "TWR-01" ? [{
-    towerId: "TWR-01",
-    effectiveFrom: GravityTilt.timestamp("2026-09-08", "14:03:33"),
-    effectiveThrough: GravityTilt.timestamp("2026-09-11", "08:03:34"),
-    baseline: { x: 0.08, y: 0.14, z: 0.16 },
-    zConvention: "structural-tilt",
-    aggregation: "three-records"
-  }] : [];
+function getMeasurementPeriods_(source, towerId) {
+  var saved = source.getProperty(SENSOR_MEASUREMENT_PERIODS_PROPERTY);
+  try {
+    // A supplied catalog replaces the checked-in records, so periods cannot overlap across sources.
+    var records = saved === null ? DEFAULT_MEASUREMENT_PERIODS : JSON.parse(saved);
+    if (!Array.isArray(records)) throw new TypeError("Expected an array of measurement periods");
+    return MeasurementPeriods.normalize(records.filter(record => record?.towerId === towerId).map(record => ({
+      ...record,
+      effectiveFrom: parseMonitoringTimestamp_(record.effectiveFrom) ?? undefined,
+      effectiveThrough: record.effectiveThrough === null ? null :
+        parseMonitoringTimestamp_(record.effectiveThrough) ?? undefined
+    })), towerId);
+  } catch (error) {
+    console.warn("[MONITORING][PERIODS] " + error.message);
+    return [];
+  }
 }
 
-function monitoringTimestamp_(source, property) {
-  var raw = String(source.getProperty(property) || "").trim();
+function parseMonitoringTimestamp_(value) {
+  var raw = typeof value === "string" ? value.trim() : "";
   if (!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\+07:00$/.test(raw)) return null;
   var millis = Date.parse(raw);
   return Number.isFinite(millis) && millis >= 0 &&
     new Date(millis + 7 * 3600000).toISOString().slice(0, 19) === raw.slice(0, 19) ? millis : null;
 }
 
-function getInclinationConfig_(source) {
+function getInclinationConfig_(source, towerId = TELEMETRY_TOWER_ID) {
   var defaults = GravityTilt.defaults;
   var baseline = null;
-  if (parseBooleanProperty_(source.getProperty(ALERT_BASELINE_CONFIRMED_PROPERTY), false)) {
+  if (towerId === TELEMETRY_TOWER_ID && parseBooleanProperty_(source.getProperty(ALERT_BASELINE_CONFIRMED_PROPERTY), false)) {
     var x = normalizeNumber_(source.getProperty(ALERT_INITIAL_X_PROPERTY), -180, 180);
     var y = normalizeNumber_(source.getProperty(ALERT_INITIAL_Y_PROPERTY), -180, 180);
     if (x !== null && y !== null) {
       baseline = { x: x, y: y };
       var z = normalizeNumber_(source.getProperty(ALERT_INITIAL_Z_PROPERTY), 0, 180);
-      var effectiveFrom = monitoringTimestamp_(source, ALERT_BASELINE_EFFECTIVE_FROM_PROPERTY);
+      var effectiveFrom = parseMonitoringTimestamp_(source.getProperty(ALERT_BASELINE_EFFECTIVE_FROM_PROPERTY));
       if (z !== null) baseline.z = z;
       if (effectiveFrom !== null) baseline.effectiveFrom = effectiveFrom;
     }
@@ -1808,8 +1966,14 @@ function getInclinationConfig_(source) {
     console.warn("[ALERT][CONFIG] " + error.message);
   }
   var result = { baseline: baseline, inclination: inclination };
-  var spatialTiltFrom = monitoringTimestamp_(source, SENSOR_SPATIAL_TILT_FROM_PROPERTY);
-  if (spatialTiltFrom !== null) result.spatialTiltFrom = spatialTiltFrom;
+  var measurementPeriods = getMeasurementPeriods_(source, towerId);
+  if (measurementPeriods.length) result.measurementPeriods = measurementPeriods;
+  if (towerId === TELEMETRY_TOWER_ID) {
+    var spatialTiltFrom = parseMonitoringTimestamp_(source.getProperty(SENSOR_SPATIAL_TILT_FROM_PROPERTY));
+    var coordinateFrom = parseMonitoringTimestamp_(source.getProperty(SENSOR_COORDINATE_FROM_PROPERTY));
+    if (spatialTiltFrom !== null) result.spatialTiltFrom = spatialTiltFrom;
+    if (coordinateFrom !== null) result.coordinateFrom = coordinateFrom;
+  }
   return result;
 }
 
@@ -2049,9 +2213,9 @@ function applyTelemetryToAlertState_(telemetry, state, queue, config) {
 function assessCurrentEmailAlert_(state, config, now = Date.now()) {
   var reading = state.latestReading;
   if (!GravityTilt.isFresh(reading?.timestampMs, now)) return null;
-  var baseline = GravityTilt.baselineAt(config.baseline, reading.timestampMs, now);
-  var measurement = GravityTilt.measure(reading, GravityTilt.referenceFrame(baseline));
-  var inclination = config.inclination ? GravityTilt.assess(measurement, config.inclination) : null;
+  var sample = MeasurementPeriods.evaluate({ ...reading, timestamp: reading.timestampMs }, config, now, TELEMETRY_TOWER_ID);
+  var measurement = sample.orientation;
+  var inclination = sample.assessment;
   var battery = assessEmailBattery_(reading.battery, config.battery);
   var level = inclination?.level === "critical" || battery.level === "critical"
     ? "critical"
@@ -2061,6 +2225,7 @@ function assessCurrentEmailAlert_(state, config, now = Date.now()) {
   return {
     reading: reading,
     measurement: measurement,
+    structuralTilt: sample.structuralTiltDegrees,
     level: level,
     warnings: buildActiveEmailWarnings_(inclination, battery, config),
     inclination: inclination
@@ -2086,7 +2251,7 @@ function evaluateEmailAlertState_(state, queue, config, now) {
     (queue.length === 0 && (state.lastEmailSentAt === 0 || reminderDue));
   if (changed) {
     queue = enqueueEmailAlert_(queue, buildEmailAlertEvent_(
-      current.reading, current.measurement, current.warnings, config,
+      current.reading, current.measurement, current.structuralTilt, current.warnings, config,
       transition || state.lastEmailSentAt === 0 ? "transition" : "reminder"
     ));
   }
@@ -2153,7 +2318,7 @@ function buildActiveEmailWarnings_(inclination, battery, config) {
   return warnings;
 }
 
-function buildEmailAlertEvent_(reading, measurement, warnings, config, reason) {
+function buildEmailAlertEvent_(reading, measurement, structuralTilt, warnings, config, reason) {
   var overallSeverity = warnings.some(function (warning) {
     return warning.severity === "CRITICAL";
   }) ? "CRITICAL" : "WARNING";
@@ -2208,7 +2373,6 @@ function buildEmailAlertEvent_(reading, measurement, warnings, config, reason) {
   });
 
   var detectedAt = reading.date + " " + reading.time;
-  var structuralTilt = GravityTilt.structuralTiltAt({ z: reading.z, timestamp: reading.timestampMs }, config.spatialTiltFrom);
   var message = [
     "TOWER INCLINATION MONITORING SYSTEM",
     "",
@@ -2387,7 +2551,7 @@ function leaseNextEmailAlert_(properties, config, refreshFromSheet) {
     var current = assessCurrentEmailAlert_(result.state, config);
     // Rebuild on every attempt: never resend stale values from an old event.
     queue[eventIndex].templateParams = buildEmailAlertEvent_(
-      current.reading, current.measurement, current.warnings, config, queue[eventIndex].reason
+      current.reading, current.measurement, current.structuralTilt, current.warnings, config, queue[eventIndex].reason
     ).templateParams;
     queue[eventIndex].status = "sending";
     queue[eventIndex].leaseToken = token;

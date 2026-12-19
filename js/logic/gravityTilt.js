@@ -68,7 +68,10 @@ export const GravityTilt = (() => {
   }
 
   function measure(reading, frame = null) {
-    const current = gravity(reading);
+    return measureVector(gravity(reading), frame);
+  }
+
+  function measureVector(current, frame = null) {
     if (!current) return null;
     const absoluteTiltDegrees = Math.atan2(Math.hypot(current.x, current.y), current.z) * degreesPerRadian;
     if (!frame) return { absoluteTiltDegrees, relativeTiltDegrees: null, directionRadians: null, components: null };
@@ -138,7 +141,7 @@ export const GravityTilt = (() => {
   function structuralTiltAt(reading, effectiveFrom, now = Date.now(), effectiveThrough = null) {
     if (!isAngle(reading?.z) || reading.z < 0 || !isPlausibleTimestamp(reading.timestamp, now)) return null;
     if (Number.isFinite(effectiveThrough) && reading.timestamp > effectiveThrough) return null;
-    const known = Number.isFinite(effectiveFrom) ? reading.timestamp >= effectiveFrom : isFresh(reading.timestamp, now);
+    const known = Number.isFinite(effectiveFrom) && reading.timestamp >= effectiveFrom;
     return known ? reading.z : null;
   }
 
@@ -147,5 +150,5 @@ export const GravityTilt = (() => {
     return Date.parse(date + "T" + time + "+07:00");
   }
 
-  return Object.freeze({ defaults, hasAngles, isAngle, gravity, baselineAt, structuralTiltAt, referenceFrame, measure, assess, isFresh, isPlausibleTimestamp, timestamp });
+  return Object.freeze({ defaults, hasAngles, isAngle, gravity, baselineAt, structuralTiltAt, referenceFrame, measure, measureVector, assess, isFresh, isPlausibleTimestamp, timestamp });
 })();

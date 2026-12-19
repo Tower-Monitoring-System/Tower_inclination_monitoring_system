@@ -280,30 +280,35 @@ Deno.serve(async (request) => {
   return new Response(result.body, { status: result.status, headers: responseHeaders(corsOrigin) });
 });
 
-function normalizeHistoryPeriods(value: unknown, towerId: unknown) {
+function normalizeMeasurementPeriods(value: unknown, towerId: unknown) {
   if (!Array.isArray(value)) return [];
   return value.flatMap(period => {
-    const { effectiveFrom, effectiveThrough, baseline, zConvention, aggregation } = period ?? {};
+    const { effectiveFrom, effectiveThrough, firmware, coordinateConvention, baseline, zConvention, aggregation } = period ?? {};
     if (typeof towerId !== "string" || period?.towerId !== towerId ||
+        typeof firmware !== "string" || !firmware.trim() ||
         !Number.isSafeInteger(effectiveFrom) || effectiveFrom < 0 ||
-        !Number.isSafeInteger(effectiveThrough) || effectiveThrough < effectiveFrom ||
-        zConvention !== "structural-tilt" || aggregation !== "three-records") return [];
+        !(effectiveThrough === null || (Number.isSafeInteger(effectiveThrough) && effectiveThrough >= effectiveFrom)) ||
+        !["roll-folded-pitch", "roll-principal-pitch", "unknown"].includes(coordinateConvention) ||
+        !["structural-tilt", "unknown"].includes(zConvention) || !["raw", "three-records"].includes(aggregation) ||
+        (aggregation === "three-records" && effectiveThrough === null)) return [];
     const x = normalizeNumber(baseline?.x, -180, 180);
     const y = normalizeNumber(baseline?.y, -180, 180);
     const z = normalizeNumber(baseline?.z, 0, 180);
-    return x === null || y === null || z === null ? [] : [{
-      towerId, effectiveFrom, effectiveThrough, baseline: { x, y, z }, zConvention, aggregation
+    return [{
+      towerId, firmware: firmware.trim(), coordinateConvention, effectiveFrom, effectiveThrough, zConvention, aggregation,
+      baseline: x === null || y === null ? null : { x, y, ...(z === null ? {} : { z }) }
     }];
   });
 }
 
 function normalizeMonitoring(value: unknown, towerId: unknown) {
   if (!value || typeof value !== "object") return null;
-  const { baseline, inclination, spatialTiltFrom, historyPeriods } = value as {
+  const { baseline, inclination, spatialTiltFrom, coordinateFrom, measurementPeriods } = value as {
     baseline?: Record<string, unknown> | null;
     inclination?: Record<string, unknown> | null;
     spatialTiltFrom?: unknown;
-    historyPeriods?: unknown;
+    coordinateFrom?: unknown;
+    measurementPeriods?: unknown;
   };
   const x = normalizeNumber(inclination?.x, 0.1, 90);
   const y = normalizeNumber(inclination?.y, 0.1, 90);
@@ -318,7 +323,8 @@ function normalizeMonitoring(value: unknown, towerId: unknown) {
   const z = normalizeNumber(baseline?.z, 0, 180);
   const effectiveFrom = normalizeNumber(baseline?.effectiveFrom, 0, Number.MAX_SAFE_INTEGER);
   const from = normalizeNumber(spatialTiltFrom, 0, Number.MAX_SAFE_INTEGER);
-  const periods = normalizeHistoryPeriods(historyPeriods, towerId);
+  const xyFrom = normalizeNumber(coordinateFrom, 0, Number.MAX_SAFE_INTEGER);
+  const periods = normalizeMeasurementPeriods(measurementPeriods, towerId);
   return {
     baseline: baselineX === null || baselineY === null ? null : {
       x: baselineX, y: baselineY, ...(z === null ? {} : { z }),
@@ -326,7 +332,8 @@ function normalizeMonitoring(value: unknown, towerId: unknown) {
     },
     inclination: validLimits ? { x, y, criticalMultiplier, relativeWarning, relativeCritical } : null,
     ...(from === null ? {} : { spatialTiltFrom: from }),
-    ...(periods.length ? { historyPeriods: periods } : {})
+    ...(xyFrom === null ? {} : { coordinateFrom: xyFrom }),
+    ...(periods.length ? { measurementPeriods: periods } : {})
   };
 }
 

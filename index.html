@@ -12,7 +12,7 @@
   <link rel="stylesheet" href="./css/dashboard.css?v=20260901.1" />
   <link rel="stylesheet" href="./css/list.css?v=20260824.6" />
   <link rel="stylesheet" href="./css/alerts.css?v=20260824.3" />
-  <link rel="stylesheet" href="./css/towers.css?v=20261220.2" />
+  <link rel="stylesheet" href="./css/towers.css?v=20261220.3" />
   <link rel="stylesheet" href="./css/settings.css?v=20260827.1" />
 </head>
 <body class="dashboard-loading" data-page="dashboard">
@@ -334,7 +334,7 @@
                   </div>
                   <dl class="tower-orientation-summary">
                     <div><dt>Direction</dt><dd id="towerDirection">No direction</dd></div>
-                    <div><dt>Tilt Angle</dt><dd id="towerAngle">—</dd></div>
+                    <div><dt>Tilt Angle</dt><dd id="towerAngle">—</dd><small id="towerAbsoluteTilt" title="Recalculated from +Z" hidden></small></div>
                     <div><dt>Tilt Status</dt><dd class="tower-tilt-assessment offline" id="towerTiltAssessment">Unavailable</dd></div>
                     <small class="tower-vector-legend">
                       <span><i aria-hidden="true"></i>Solid vector shows <span id="towerOrientationSource">current orientation</span></span>
@@ -722,6 +722,6 @@
     <span id="dashboardToastMessage"></span>
   </div>
 
-  <script type="module" src="./js/app.js?v=20261220.2"></script>
+  <script type="module" src="./js/app.js?v=20261220.3"></script>
 </body>
 </html>

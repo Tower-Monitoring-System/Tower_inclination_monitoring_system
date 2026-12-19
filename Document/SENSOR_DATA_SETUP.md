@@ -78,7 +78,9 @@ Authenticated Web Browser --(HTTPS POST)--> Supabase sensor-data Edge Function
 | `ALERT_INITIAL_Y` | With confirmed baseline | Node Pitch in degrees at baseline. | `3.28` |
 | `ALERT_INITIAL_Z` | No | Verified Node Structural Tilt at baseline, for display. | `3.28` |
 | `ALERT_BASELINE_EFFECTIVE_FROM` | For historical Physical Tilt | Verified start of the current baseline in Vietnam time. | `2026-10-07T08:30:00+07:00` |
-| `SENSOR_SPATIAL_TILT_FROM` | For historical Structural Tilt | Verified time when the current Z convention started. | `2026-10-07T07:00:00+07:00` |
+| `SENSOR_SPATIAL_TILT_FROM` | For explicit legacy Z provenance | Verified time when the current Z convention started on TWR-01. | `2026-10-07T07:00:00+07:00` |
+| `SENSOR_COORDINATE_FROM` | No | Verified start of the current X/Y convention on TWR-01 if separate from Z. | `2026-10-07T07:00:00+07:00` |
+| `SENSOR_MEASUREMENT_PERIODS` | No | JSON array that replaces the default catalog. See [metadata and alert rules](INCLINATION_ALGORITHM.md#metadata-của-các-giai-đoạn-đo). | See [default catalog](../config/measurement-periods.json). |
 | `ALERT_TILT_X` | No | Roll component warning threshold (default `0.5°`). | `0.5` |
 | `ALERT_TILT_Y` | No | Pitch component warning threshold (default `0.5°`). | `0.5` |
 | `ALERT_RELATIVE_TILT_WARNING` | No | Relative tilt warning threshold (default `0.5°`). | `0.5` |

@@ -1,13 +1,15 @@
-"""Read the TWR-01 regression fixture directly from its checked-in workbook."""
+"""Read Tower regression fixtures directly from the checked-in workbook."""
 
 from datetime import datetime, timedelta
 import json
+import argparse
+import re
 from pathlib import Path, PurePosixPath
 from zipfile import ZipFile
 import xml.etree.ElementTree as ET
 
 
-def read_tower_rows():
+def read_tower_rows(tower_id):
     workbook = Path(__file__).resolve().parents[1] / "Document" / "Tower inclination monitoring system.xlsx"
     with ZipFile(workbook) as package:
         strings = [
@@ -15,7 +17,7 @@ def read_tower_rows():
             for item in ET.fromstring(package.read("xl/sharedStrings.xml"))
         ]
         tabs = ET.fromstring(package.read("xl/workbook.xml")).findall(".//{*}sheet")
-        tab = next(tab for tab in tabs if tab.get("name") == "TWR-01")
+        tab = next(tab for tab in tabs if tab.get("name") == tower_id)
         relationship_id = next(value for key, value in tab.attrib.items() if key.endswith("}id"))
         relationships = ET.fromstring(package.read("xl/_rels/workbook.xml.rels"))
         target = next(rel.get("Target") for rel in relationships if rel.get("Id") == relationship_id)
@@ -42,4 +44,13 @@ def read_tower_rows():
 
 
 if __name__ == "__main__":
-    print(json.dumps(list(read_tower_rows())))
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--all-towers", action="store_true")
+    settings = parser.parse_args()
+    if settings.all_towers:
+        workbook = Path(__file__).resolve().parents[1] / "Document" / "Tower inclination monitoring system.xlsx"
+        with ZipFile(workbook) as package:
+            names = [tab.get("name") for tab in ET.fromstring(package.read("xl/workbook.xml")).findall(".//{*}sheet")]
+        print(json.dumps({name: list(read_tower_rows(name)) for name in names if re.fullmatch(r"TWR-[0-9]+", name)}))
+    else:
+        print(json.dumps(list(read_tower_rows("TWR-01"))))

@@ -10,7 +10,7 @@ const rows = JSON.parse(execFileSync(process.env.PYTHON || "python", [
 ], { encoding: "utf8" }));
 const appsScript = fs.readFileSync(path.join(__dirname, "../google-apps-script/Code.gs"), "utf8");
 const profiles = JSON.parse(vm.runInNewContext(
-  appsScript + '\nJSON.stringify(getVerifiedHistoryPeriods_("TWR-01"));'
+  appsScript + '\nJSON.stringify(getMeasurementPeriods_({ getProperty: () => null }, "TWR-01"));'
 ));
 const [profile] = profiles;
 const now = Date.parse("2026-12-01T00:00:00+07:00");
@@ -26,7 +26,7 @@ async function setup() {
     x: row.X, y: row.Y, z: row.Z, battery: row.Battery
   })));
   const configuration = { baseline: { x: 1, y: 2, effectiveFrom: now - 60_000 },
-    inclination: GravityTilt.defaults, historyPeriods: profiles };
+    inclination: GravityTilt.defaults, measurementPeriods: profiles };
   return { ...processor, GravityTilt, readings, configuration };
 }
 
@@ -74,7 +74,7 @@ test("the reference applies only inside its tower, calibration period and adjace
   const nextBaseline = { ...profile, effectiveFrom: second.timestamp, baseline: { x: 0.2, y: 0.3, z: 0.4 } };
   const before = { ...profile, effectiveThrough: first.timestamp };
   const changed = createTowerViewModel(tower, [second, first], {
-    configuration: { ...configuration, historyPeriods: [before, nextBaseline] }, now
+    configuration: { ...configuration, measurementPeriods: [before, nextBaseline] }, now
   });
   assert.equal(changed.latest.x, second.x);
   assert.deepEqual(changed.baselineVector, GravityTilt.gravity(nextBaseline.baseline));

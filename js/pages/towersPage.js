@@ -1,8 +1,9 @@
-import { createAlertConfiguration } from "../core/settingsDefaults.js?v=20261220.1";
-import { TowerTrendChart } from "../components/TowerTrendChart.js?v=20261220.2";
-import { TowerVectorChart } from "../components/TowerVectorChart.js?v=20261220.2";
-import { GravityTilt } from "../logic/gravityTilt.js?v=20261220.1";
-import { TOWERS_CONFIG } from "../core/config.js?v=20261220.1";
+import { createAlertConfiguration } from "../core/settingsDefaults.js?v=20261220.3";
+import { TowerTrendChart } from "../components/TowerTrendChart.js?v=20261220.3";
+import { TowerVectorChart } from "../components/TowerVectorChart.js?v=20261220.3";
+import { GravityTilt } from "../logic/gravityTilt.js?v=20261220.3";
+import { MeasurementPeriods } from "../logic/historyPeriods.js";
+import { TOWERS_CONFIG } from "../core/config.js?v=20261220.3";
 import {
   createTowerViewModel,
   latestFreshTowerReading,
@@ -10,7 +11,7 @@ import {
   mergeTowerReadings,
   normalizeTowerReading,
   shiftLocalDate
-} from "../logic/towerMonitoringProcessor.js?v=20261220.1";
+} from "../logic/towerMonitoringProcessor.js?v=20261220.3";
 
 const STATUS_LABELS = Object.freeze({
   normal: "Stable",
@@ -117,6 +118,7 @@ export class TowersPage {
       vectorResultant: byId("towerVectorResultant"),
       direction: byId("towerDirection"),
       angle: byId("towerAngle"),
+      absoluteTilt: byId("towerAbsoluteTilt"),
       assessment: byId("towerTiltAssessment"),
       lastReading: byId("towerLastReading"),
       orientationSource: byId("towerOrientationSource"),
@@ -403,7 +405,9 @@ export class TowersPage {
     const reading = latestFreshTowerReading(this.currentReadings());
     if (!reading) return null;
     const monitoring = this.getSelectedMonitoringConfiguration();
-    return { ...reading, z: GravityTilt.structuralTiltAt(reading, monitoring?.spatialTiltFrom) };
+    const configuration = createAlertConfiguration(undefined, monitoring);
+    const sample = MeasurementPeriods.evaluate(reading, configuration, Date.now(), this.selectedTowerId);
+    return { ...reading, z: sample.structuralTiltDegrees };
   }
 
   open() {
@@ -438,7 +442,8 @@ export class TowersPage {
       ?? createAlertConfiguration(undefined, monitoring);
     const now = Date.now();
     const freshTimestamp = latestFreshTowerReading(readings, now)?.timestamp;
-    const key = JSON.stringify([station, filter, configuration, freshTimestamp]);
+    const archiveRevision = MeasurementPeriods.archiveRevision(configuration.measurementPeriods, now);
+    const key = JSON.stringify([station, filter, configuration, freshTimestamp, archiveRevision]);
     if (this.viewModelCache?.readings === readings && this.viewModelCache.key === key) {
       return this.viewModelCache.model;
     }
@@ -574,7 +579,10 @@ export class TowersPage {
     this.elements.vectorResultant.textContent = formatAngle(viewModel?.relativeTiltDegrees);
     this.elements.direction.textContent = viewModel?.direction || "No direction";
     this.elements.angle.textContent = formatAngle(viewModel?.relativeTiltDegrees);
-    const usesAverage = latest?.historyPeriod && Number.isFinite(latest.z);
+    const showAbsolute = !Number.isFinite(viewModel?.structuralTiltDegrees) && Number.isFinite(viewModel?.absoluteTiltDegrees);
+    this.elements.absoluteTilt.hidden = !showAbsolute;
+    this.elements.absoluteTilt.textContent = showAbsolute ? `Absolute ${formatAngle(viewModel.absoluteTiltDegrees)}` : "";
+    const usesAverage = Boolean(latest?.averageSampleCount);
     const windowLabel = usesAverage ? " · 3-sample window" : "";
     this.elements.lastReading.textContent = latest
       ? `Latest sample ${READING_TIME.format(latest.timestamp)}${windowLabel}`

@@ -898,6 +898,14 @@
   margin-top: 3px;
 }
 
+#towerAbsoluteTilt {
+  margin-top: 3px;
+}
+
+#towerAbsoluteTilt[hidden] {
+  display: none;
+}
+
 @media (max-width: 1380px) {
   .tower-summary-grid {
     grid-template-columns: repeat(3, minmax(0, 1fr));

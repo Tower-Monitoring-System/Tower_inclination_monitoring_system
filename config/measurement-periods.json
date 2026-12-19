@@ -1,0 +1,16 @@
+[
+  {
+    "towerId": "TWR-01",
+    "firmware": "field-build-unversioned",
+    "coordinateConvention": "roll-folded-pitch",
+    "zConvention": "structural-tilt",
+    "aggregation": "three-records",
+    "effectiveFrom": "2026-09-08T14:03:33+07:00",
+    "effectiveThrough": "2026-09-11T08:03:34+07:00",
+    "baseline": {
+      "x": 0.08,
+      "y": 0.14,
+      "z": 0.16
+    }
+  }
+]
