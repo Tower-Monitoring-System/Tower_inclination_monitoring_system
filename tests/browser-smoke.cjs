@@ -731,9 +731,22 @@ async function assertStableTowerCharts(page) {
     await page.waitForFunction(() => document.querySelector('#towerResultant').textContent === '0.00°');
     await page.locator('[data-nav-target="System settings"]').first().click();
     await page.locator('#baselineHistory').selectOption({ label: '10/12/2026, 08:00:00' });
+    const propertyWritesBeforeSelection = gas.propertyWrites.length;
+    await save.click();
+    assert.equal(await page.locator('#monitoringSettingsStatus').textContent(), 'Baseline selection saved.');
+    assert.equal(gas.propertyWrites.length, propertyWritesBeforeSelection, 'selecting a baseline does not change server settings');
+    await page.reload();
+    await page.locator('[data-nav-target="System settings"]').first().click();
+    await page.waitForFunction(() => document.querySelector('#baselineHistory').selectedOptions[0]?.textContent === '10/12/2026, 08:00:00');
+    assert.equal(await xReference.inputValue(), '-3');
+    assert.match(await page.locator('#baselineSavedTime').textContent(), /Selected baseline 10\/12\/2026, 08:00:00/);
+    await page.locator('#reloadMonitoringSettings').click();
+    await page.waitForFunction(() => document.querySelector('#baselineHistory').selectedOptions[0]?.textContent === '10/12/2026, 08:00:00' &&
+      !document.querySelector('#baselineEffectiveTime').disabled);
     await page.locator('#baselineEffectiveTime').fill('2026-12-10T08:20:00');
     await save.click();
     await page.waitForFunction(() => document.querySelector('#monitoringSettingsStatus').textContent.includes('Settings saved for TWR-01'));
+    assert.match(await page.locator('#baselineSavedTime').textContent(), /Selected baseline 10\/12\/2026, 08:20:00/);
     const persisted = JSON.parse(gas.properties['SENSOR_MONITORING_SETTINGS:' + towerId]);
     assert.equal(persisted.length, 3);
     assert.equal(persisted.at(-1).baselineCorrectionOf, Date.parse('2026-12-10T08:00:00+07:00'));
@@ -758,6 +771,7 @@ async function assertStableTowerCharts(page) {
     page.once('dialog', dialog => dialog.accept());
     await deleteBaseline.click();
     await page.waitForFunction(() => document.querySelector('#monitoringSettingsStatus').textContent === 'Baseline deleted for TWR-01.');
+    assert.equal(await historySelect.inputValue(), '');
     assert.equal(await historySelect.locator('option').filter({ hasText: correctedOption }).count(), 0);
     const afterDeletion = JSON.parse(gas.properties['SENSOR_MONITORING_SETTINGS:' + towerId]);
     assert.deepEqual(afterDeletion.slice(0, -1), persisted);
