@@ -173,7 +173,7 @@ test("stale timeline preserves the last measurement and explains the same expiry
   assert.deepEqual(filtered, stale);
 });
 
-test("orientation projection fits grid, axes and both vectors through rotation and zoom", async () => {
+test("orientation keeps its pivot and scale through a full rotation and visibly enlarges at maximum zoom", async () => {
   const { TowerVectorChart } = await import("../js/components/TowerVectorChart.js");
   const chart = Object.create(TowerVectorChart.prototype);
   const gridAndAxes = [
@@ -181,20 +181,25 @@ test("orientation projection fits grid, axes and both vectors through rotation a
     { x: 1.12 }, { x: -1.12 }, { y: 1.12 }, { y: -1.12 }, { z: -0.18 }, { z: 1 }
   ];
   for (const [width, height] of [[220, 360], [344, 420], [600, 300]]) {
-    for (const azimuth of [0, 45, 90, 180, 270, 325]) {
-      chart.viewAzimuthDegrees = azimuth;
-      for (const actual of [{ x: 0.08, y: 0, z: 0.9968 }, { x: 0, y: 0, z: -1 }]) {
-        const baseline = { x: 0, y: 0.12, z: 0.9928 };
-        chart.zoomLevel = 1;
-        const normal = chart.fitScene(width, height, actual, baseline);
-        chart.zoomLevel = 1.5;
-        const zoomed = chart.fitScene(width, height, actual, baseline);
+    for (const actual of [{ x: 0.08, y: 0, z: 0.9968 }, { x: 0.71, y: 0.7, z: -0.08 }, { x: 0, y: 0, z: -1 }]) {
+      const baseline = { x: 0, y: 0.12, z: 0.9928 };
+      chart.viewAzimuthDegrees = 0;
+      chart.zoomLevel = 1;
+      const normal = chart.fitScene(width, height, actual, baseline);
+      chart.zoomLevel = 1.5;
+      const zoomed = chart.fitScene(width, height, actual, baseline);
+      const axisLength = scene => scene.origin.y - scene.project({ z: 1 }).y;
+      assert.ok(axisLength(zoomed) >= axisLength(normal) * 1.49);
+      for (let azimuth = 0; azimuth < 360; azimuth += 5) {
+        chart.viewAzimuthDegrees = azimuth;
+        const rotated = chart.fitScene(width, height, actual, baseline);
+        assert.deepEqual(rotated.origin, zoomed.origin);
+        assert.equal(axisLength(rotated), axisLength(zoomed));
         for (const point of [...gridAndAxes, actual, baseline]) {
-          const { x, y } = zoomed.project(point);
+          const { x, y } = rotated.project(point);
           assert.ok(x >= 27.99 && x <= width - 27.99);
           assert.ok(y >= 23.99 && y <= height - 23.99);
         }
-        assert.ok(zoomed.origin.y - zoomed.project({ z: 1 }).y > normal.origin.y - normal.project({ z: 1 }).y);
       }
     }
   }

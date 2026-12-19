@@ -13,11 +13,13 @@ const VIEW = Object.freeze({
   keyboardStep: 5,
   buttonStep: 15,
   fullRotation: 360,
+  dragRange: 180,
   groundDepth: 0.44,
+  verticalScale: 1.55,
   defaultZoom: 1,
   minimumZoom: 0.7,
   maximumZoom: 1.5,
-  wheelZoomStep: 0.08
+  zoomStep: 0.1
 });
 
 const GROUND_CORNERS = [
@@ -79,6 +81,10 @@ export class TowerVectorChart {
     this.window = browserWindow;
     this.canvas = documentRef.getElementById("towerVectorCanvas");
     this.fallback = documentRef.getElementById("towerVectorFallback");
+    this.zoomOutButton = documentRef.getElementById("towerVectorZoomOut");
+    this.zoomInButton = documentRef.getElementById("towerVectorZoomIn");
+    this.zoomLabel = documentRef.getElementById("towerVectorZoomLevel");
+    this.resetButton = documentRef.getElementById("towerVectorReset");
     this.viewModel = null;
     this.period = "day";
     this.renderSignature = "";
@@ -101,6 +107,9 @@ export class TowerVectorChart {
   }
 
   bindInteraction() {
+    this.listen(this.zoomOutButton, "click", () => this.changeZoom(-VIEW.zoomStep));
+    this.listen(this.zoomInButton, "click", () => this.changeZoom(VIEW.zoomStep));
+    this.listen(this.resetButton, "click", () => this.resetView());
     this.listen(this.canvas, "pointerdown", (event) => this.startPointerDrag(event));
     this.listen(this.canvas, "pointermove", (event) => this.movePointerDrag(event));
     this.listen(this.canvas, "pointerup", (event) => this.endPointerDrag(event));
@@ -157,6 +166,11 @@ export class TowerVectorChart {
     this.setZoom(this.zoomLevel + delta);
   }
 
+  resetView() {
+    this.setViewAzimuth(VIEW.defaultAzimuth);
+    this.setZoom(VIEW.defaultZoom);
+  }
+
   updateCanvasLabel() {
     if (!this.canvas) {
       return;
@@ -168,19 +182,25 @@ export class TowerVectorChart {
       : Number.isFinite(absolute) ? `Absolute tilt from +Z ${absolute.toFixed(2)} degrees.`
       : "Orientation unavailable.";
     const zoom = Math.round(this.zoomLevel * 100);
+    const available = Boolean(this.viewModel?.currentVector);
+    if (this.zoomOutButton) this.zoomOutButton.disabled = !available || this.zoomLevel <= VIEW.minimumZoom + 0.001;
+    if (this.zoomInButton) this.zoomInButton.disabled = !available || this.zoomLevel >= VIEW.maximumZoom - 0.001;
+    if (this.resetButton) this.resetButton.disabled = !available;
+    if (this.zoomLabel) this.zoomLabel.textContent = `${zoom}%`;
     this.canvas.setAttribute(
       "aria-label",
-      `Interactive three-axis orientation for the selected ${this.period} period. ${orientation} View ${angle} degrees around Z. Zoom ${zoom} percent. Drag horizontally to rotate the camera. Use the mouse wheel to zoom in or out.`
+      `Interactive three-axis orientation for the selected ${this.period} period. ${orientation} View ${angle} degrees around Z. Zoom ${zoom} percent. Drag horizontally to rotate the camera. Use the zoom controls, plus and minus keys, or mouse wheel to zoom.`
     );
   }
 
   startPointerDrag(event) {
-    if (!this.viewModel?.latest || event.button !== 0 || event.isPrimary === false) {
+    if (!this.viewModel?.currentVector || event.button !== 0 || event.isPrimary === false) {
       return;
     }
     this.pointerDrag = {
       pointerId: event.pointerId,
       startX: event.clientX,
+      degreesPerPixel: VIEW.dragRange / Math.max(1, this.canvas.clientWidth),
       startAzimuth: this.viewAzimuthDegrees
     };
     this.canvas.classList.add("is-dragging");
@@ -197,8 +217,7 @@ export class TowerVectorChart {
     if (!this.pointerDrag || event.pointerId !== this.pointerDrag.pointerId) {
       return;
     }
-    const width = Math.max(1, this.canvas.getBoundingClientRect().width);
-    const deltaDegrees = ((event.clientX - this.pointerDrag.startX) / width) * VIEW.fullRotation;
+    const deltaDegrees = (event.clientX - this.pointerDrag.startX) * this.pointerDrag.degreesPerPixel;
     this.setViewAzimuth(this.pointerDrag.startAzimuth + deltaDegrees);
     event.preventDefault();
   }
@@ -223,6 +242,7 @@ export class TowerVectorChart {
   }
 
   handleKeydown(event) {
+    if (!this.viewModel?.currentVector) return;
     const changes = {
       ArrowLeft: -VIEW.keyboardStep,
       ArrowRight: VIEW.keyboardStep,
@@ -234,19 +254,21 @@ export class TowerVectorChart {
       event.preventDefault();
       return;
     }
-    if (event.key === "Home") {
-      this.setViewAzimuth(VIEW.defaultAzimuth);
+    if (event.key === "+" || event.key === "=" || event.key === "-") {
+      this.changeZoom(event.key === "-" ? -VIEW.zoomStep : VIEW.zoomStep);
       event.preventDefault();
-      return;
+    } else if (event.key === "Home") {
+      this.resetView();
+      event.preventDefault();
     }
   }
 
   handleWheel(event) {
-    if (!this.viewModel?.latest || !Number.isFinite(event.deltaY) || event.deltaY === 0) {
+    if (!this.viewModel?.currentVector || !Number.isFinite(event.deltaY) || event.deltaY === 0) {
       return;
     }
     const direction = event.deltaY < 0 ? 1 : -1;
-    this.changeZoom(direction * VIEW.wheelZoomStep);
+    this.changeZoom(direction * VIEW.zoomStep);
     event.preventDefault();
   }
 
@@ -332,25 +354,25 @@ export class TowerVectorChart {
   }
 
   fitScene(width, height, actual, baseline) {
-    const ground = Math.min(width * 0.33, height * 0.34, 176);
-    const vertical = Math.min(height * 0.58, 248);
-    const unplaced = this.createProjector({ x: 0, y: 0 }, ground, vertical);
-    const points = [...GROUND_CORNERS, ...AXES.map(([endpoint]) => endpoint), actual];
-    if (baseline) points.push(baseline);
-    const projected = points.map(unplaced);
-    const xs = projected.map(point => point.x);
-    const ys = projected.map(point => point.y);
-    const left = Math.min(...xs);
-    const right = Math.max(...xs);
-    const top = Math.min(...ys);
-    const bottom = Math.max(...ys);
-    // Leave room for arrowheads, labels, and the vector's glow at any zoom.
+    // The grid's diagonal and each vector's orbit give bounds for every azimuth.
+    // Use that shared frame so dragging only rotates the scene.
+    const groundExtent = Math.SQRT2;
+    const gridDepth = groundExtent * VIEW.groundDepth;
+    let top = -VIEW.verticalScale;
+    let bottom = gridDepth;
+    for (const vector of baseline ? [actual, baseline] : [actual]) {
+      const center = -vector.z * VIEW.verticalScale;
+      const radius = Math.hypot(vector.x, vector.y) * VIEW.groundDepth;
+      top = Math.min(top, center - radius);
+      bottom = Math.max(bottom, center + radius);
+    }
+
     const insetX = Math.min(28, width / 4);
     const insetY = Math.min(24, height / 4);
-    const fit = Math.min((width - insetX * 2) / (right - left), (height - insetY * 2) / (bottom - top));
-    const scale = this.zoomLevel * Math.min(1, fit / VIEW.maximumZoom);
-    const origin = { x: (width - (left + right) * scale) / 2, y: (height - (top + bottom) * scale) / 2 };
-    return { origin, project: this.createProjector(origin, ground * scale, vertical * scale) };
+    const fit = Math.min((width - insetX * 2) / (groundExtent * 2), (height - insetY * 2) / (bottom - top));
+    const scale = fit * (this.zoomLevel / VIEW.maximumZoom);
+    const origin = { x: width / 2, y: (height - (top + bottom) * scale) / 2 };
+    return { origin, project: this.createProjector(origin, scale, VIEW.verticalScale * scale) };
   }
 
   createProjector(origin, groundScale, verticalScale) {

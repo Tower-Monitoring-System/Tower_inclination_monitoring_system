@@ -70,10 +70,20 @@ const initialRows = [
     const context = await browser.newContext({ viewport: { width: 1440, height: 1080 }, timezoneId: 'UTC', locale: 'en-GB' });
     await context.addInitScript(() => {
       const fillText = CanvasRenderingContext2D.prototype.fillText;
+      const arc = CanvasRenderingContext2D.prototype.arc;
       window.orientationLabels = [];
       CanvasRenderingContext2D.prototype.fillText = function (text, ...args) {
-        if (this.canvas.id === 'towerVectorCanvas') window.orientationLabels.push(text);
+        if (this.canvas.id === 'towerVectorCanvas') {
+          window.orientationLabels.push(text);
+          if (text === '+Z') window.orientationZLabel = args[1];
+        }
         return fillText.call(this, text, ...args);
+      };
+      CanvasRenderingContext2D.prototype.arc = function (x, y, radius, ...args) {
+        if (this.canvas.id === 'towerVectorCanvas' && radius === 6) {
+          window.orientationPivot = { x, y };
+        }
+        return arc.call(this, x, y, radius, ...args);
       };
       localStorage.setItem('tower-monitor.tower-registry.v1', JSON.stringify({ version: 1, towers: [
         { id: 'TWR-01', name: 'Tower 1', location: 'Test', addedAt: '2026-10-07T00:00:00Z' },
@@ -252,11 +262,31 @@ const initialRows = [
     await page.waitForFunction(() => window.orientationLabels.includes('Initial reference'));
     assert.equal(await page.locator('#towerBaselineLegend').isVisible(), true);
     const vectorCanvas = page.locator('#towerVectorCanvas');
-    await vectorCanvas.press('PageUp');
-    for (let step = 0; step < 7; step++) {
-      await vectorCanvas.dispatchEvent('wheel', { deltaY: -80, cancelable: true });
-    }
-    assert.match(await vectorCanvas.getAttribute('aria-label'), /View 340 degrees.*Zoom 150 percent/);
+    const controls = page.getByRole('group', { name: 'Orientation view controls' });
+    const zoomIn = controls.getByRole('button', { name: 'Zoom in' });
+    const canvasFrame = () => page.evaluate(async () => {
+      await new Promise(resolve => requestAnimationFrame(resolve));
+      return { pivot: window.orientationPivot, height: window.orientationPivot.y - window.orientationZLabel - 7 };
+    });
+    assert.equal(await controls.locator('output').textContent(), '100%');
+    const normal = await canvasFrame();
+    for (let step = 0; step < 5; step++) await zoomIn.click();
+    assert.equal(await zoomIn.isDisabled(), true);
+    assert.equal(await controls.locator('output').textContent(), '150%');
+    const zoomed = await canvasFrame();
+    assert.ok(Math.abs(zoomed.height / normal.height - 1.5) < 0.001);
+
+    await vectorCanvas.scrollIntoViewIfNeeded();
+    const bounds = await vectorCanvas.boundingBox();
+    const dragX = bounds.x + bounds.width * 0.34;
+    const dragY = bounds.y + bounds.height * 0.55;
+    await page.mouse.move(dragX, dragY);
+    await page.mouse.down();
+    await page.mouse.move(dragX + bounds.width * 0.42, dragY, { steps: 14 });
+    await page.mouse.up();
+    assert.doesNotMatch(await vectorCanvas.getAttribute('aria-label'), /View 325 degrees/);
+    assert.match(await vectorCanvas.getAttribute('aria-label'), /Zoom 150 percent/);
+    assert.deepEqual(await canvasFrame(), zoomed);
     assert.ok(await vectorCanvas.evaluate(async canvas => {
       await new Promise(resolve => requestAnimationFrame(resolve));
       const context = canvas.getContext('2d');
@@ -270,10 +300,12 @@ const initialRows = [
     if (screenshots) {
       await page.locator('.vector-card').screenshot({ path: path.join(screenshots, 'tower-orientation-fitted.png') });
     }
-    for (let step = 0; step < 6; step++) {
-      await vectorCanvas.dispatchEvent('wheel', { deltaY: 80, cancelable: true });
-    }
-    await vectorCanvas.press('Home');
+    await controls.getByRole('button', { name: 'Reset orientation view' }).click();
+    assert.match(await vectorCanvas.getAttribute('aria-label'), /View 325 degrees.*Zoom 100 percent/);
+    await vectorCanvas.dispatchEvent('wheel', { deltaY: -80, cancelable: true });
+    assert.equal(await controls.locator('output').textContent(), '110%');
+    await vectorCanvas.press('Minus');
+    assert.equal(await controls.locator('output').textContent(), '100%');
     if (screenshots) {
       await page.waitForFunction(() => !document.querySelector('#dashboardToast').classList.contains('is-visible'));
       await page.screenshot({ path: path.join(screenshots, 'tower-dashboard-desktop.png'), fullPage: true, animations: 'disabled' });
@@ -399,6 +431,11 @@ const initialRows = [
         && document.querySelector('#sidebar').getBoundingClientRect().right <= 1;
     });
     assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth));
+    await zoomIn.click();
+    assert.equal(await controls.locator('output').textContent(), '110%');
+    assert.ok(await vectorCanvas.evaluate(canvas =>
+      canvas.clientWidth >= canvas.closest('.vector-card').clientWidth - 26));
+    await controls.getByRole('button', { name: 'Reset orientation view' }).click();
     if (screenshots) {
       await page.waitForFunction(() => !document.querySelector('#dashboardToast').classList.contains('is-visible'));
       await page.screenshot({ path: path.join(screenshots, 'tower-dashboard-mobile.png'), fullPage: true, animations: 'disabled' });

@@ -12,7 +12,7 @@
   <link rel="stylesheet" href="./css/dashboard.css?v=20260901.1" />
   <link rel="stylesheet" href="./css/list.css?v=20261220.15" />
   <link rel="stylesheet" href="./css/alerts.css?v=20261220.16" />
-  <link rel="stylesheet" href="./css/towers.css?v=20261220.17" />
+  <link rel="stylesheet" href="./css/towers.css?v=20261220.18" />
   <link rel="stylesheet" href="./css/settings.css?v=20261220.10" />
 </head>
 <body class="dashboard-loading" data-page="dashboard">
@@ -322,23 +322,34 @@
                   <span class="tower-chart-legend axis-legend"><i class="x"></i>X Roll<i class="y"></i>Y Pitch<i class="reference"></i>+Z reference</span>
                 </header>
                 <div class="tower-vector-layout">
+                  <div class="tower-vector-viewport">
+                    <div class="tower-vector-toolbar">
+                      <p id="towerVectorInteractionHint">Drag to rotate</p>
+                      <div class="tower-vector-controls" role="group" aria-label="Orientation view controls">
+                        <button id="towerVectorZoomOut" type="button" aria-label="Zoom out" title="Zoom out" disabled>−</button>
+                        <output id="towerVectorZoomLevel" aria-label="Zoom level">100%</output>
+                        <button id="towerVectorZoomIn" type="button" aria-label="Zoom in" title="Zoom in" disabled>+</button>
+                        <button id="towerVectorReset" type="button" aria-label="Reset orientation view" disabled>Reset</button>
+                      </div>
+                    </div>
+                    <div class="tower-canvas-wrap tower-vector-wrap">
+                      <canvas
+                        id="towerVectorCanvas"
+                        tabindex="0"
+                        aria-describedby="towerVectorInteractionHint towerVectorScaleHint"
+                        aria-label="Interactive three-axis visualization of the selected tower orientation"
+                      ></canvas>
+                      <p class="sr-only" id="towerVectorScaleHint">Small angles are enlarged in the drawing.</p>
+                      <p class="tower-chart-fallback" id="towerVectorFallback" hidden></p>
+                      <div class="tower-chart-loading" id="towerVectorLoading" aria-hidden="true" hidden><span></span><p>Updating orientation…</p></div>
+                    </div>
+                  </div>
                   <dl class="tower-axis-values">
                     <div class="x"><dt id="towerVectorLabelX">X · Roll (°)</dt><dd id="towerVectorX">—</dd></div>
                     <div class="y"><dt id="towerVectorLabelY">Y · Pitch (°)</dt><dd id="towerVectorY">—</dd></div>
                     <div class="z"><dt id="towerVectorLabelZ">Z · Structural (°)</dt><dd id="towerVectorZ">—</dd></div>
                     <div class="total"><dt>Physical tilt</dt><dd id="towerVectorResultant">—</dd></div>
                   </dl>
-                  <div class="tower-canvas-wrap tower-vector-wrap">
-                    <canvas
-                      id="towerVectorCanvas"
-                      tabindex="0"
-                      aria-describedby="towerVectorInteractionHint"
-                      aria-label="Interactive three-axis visualization of the selected tower orientation"
-                    ></canvas>
-                    <p class="sr-only" id="towerVectorInteractionHint">Drag to rotate around Z. Use the mouse wheel to zoom. Small angles are enlarged in the drawing.</p>
-                    <p class="tower-chart-fallback" id="towerVectorFallback" hidden></p>
-                    <div class="tower-chart-loading" id="towerVectorLoading" aria-hidden="true" hidden><span></span><p>Updating orientation…</p></div>
-                  </div>
                   <dl class="tower-orientation-summary">
                     <div><dt>Direction</dt><dd id="towerDirection">No direction</dd></div>
                     <div><dt>Tilt Angle</dt><dd id="towerAngle">—</dd><small id="towerAbsoluteTilt" title="Recalculated from +Z" hidden></small></div>
@@ -782,6 +793,6 @@
     <span id="dashboardToastMessage"></span>
   </div>
 
-  <script type="module" src="./js/app.js?v=20261220.17"></script>
+  <script type="module" src="./js/app.js?v=20261220.18"></script>
 </body>
 </html>
