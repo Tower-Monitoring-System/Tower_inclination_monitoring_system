@@ -71,7 +71,7 @@ test('component signs and inclusive relative severity thresholds are shared', as
       close(measured.components.y, y, 'Legacy Pitch component');
     }
     for (const [angle, expected] of [
-      [0.499999, 'normal'], [0.5, 'warning'], [0.500001, 'warning'],
+      [0.299999, 'normal'], [0.3, 'warning'], [0.300001, 'warning'],
       [0.749999, 'warning'], [0.75, 'critical'], [0.750001, 'critical']
     ]) {
       const thresholds = { ...engine.defaults, x: 10, y: 10 };
@@ -80,10 +80,10 @@ test('component signs and inclusive relative severity thresholds are shared', as
       assert.equal(engine.assess(measured, thresholds).level, expected, String(angle));
     }
     const twoAxes = engine.measure({ x: 0.4, y: -0.4 }, frame);
-    assert.equal(engine.assess(twoAxes).axis, 'relative');
     assert.equal(engine.assess(twoAxes).level, 'warning');
     assert.equal(engine.assess(engine.measure({ x: 0.5, y: 0 }, frame)).levels.x, 'warning');
-    assert.equal(engine.assess(engine.measure({ x: 0, y: -0.75 }, frame)).levels.y, 'critical');
+    assert.equal(engine.assess(engine.measure({ x: 0.45, y: 0 }, frame)).level, 'warning');
+    assert.equal(engine.assess(engine.measure({ x: 0, y: -0.75 }, frame)).levels.y, 'warning');
   }
 });
 

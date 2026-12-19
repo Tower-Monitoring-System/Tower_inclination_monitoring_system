@@ -1,9 +1,9 @@
-import { MeasurementPeriods } from "../logic/historyPeriods.js?v=20261220.4";
+import { MeasurementPeriods } from "../logic/historyPeriods.js?v=20261220.5";
 import { MonitoringSettings } from "../logic/monitoringSettings.js";
-import { GravityTilt } from "../logic/gravityTilt.js?v=20261220.4";
-import { SENSOR_DATA_CONFIG } from "../core/config.js?v=20261220.4";
+import { GravityTilt } from "../logic/gravityTilt.js?v=20261220.5";
+import { SENSOR_DATA_CONFIG } from "../core/config.js?v=20261220.5";
 import { SUPABASE_CONFIG } from "../core/supabaseConfig.js";
-import { normalizeSensorListPayload } from "../logic/sensorDataProcessor.js?v=20261220.4";
+import { normalizeSensorListPayload } from "../logic/sensorDataProcessor.js?v=20261220.5";
 import { getSupabaseClient } from "./supabaseClient.js?v=20260901.1";
 
 export class SensorDataRequestError extends Error {
@@ -284,9 +284,7 @@ function readMonitoring(monitoring, towerId) {
   const periods = MeasurementPeriods.normalize(measurementPeriods, towerId);
   const revisions = MonitoringSettings.revisions(settingsRevisions);
   const editor = MonitoringSettings.editor(settings);
-  const { x, y, criticalMultiplier, relativeWarning, relativeCritical } = inclination || {};
-  const validLimits = [x, y, criticalMultiplier, relativeWarning, relativeCritical]
-    .every(value => Number.isFinite(value) && value > 0) && relativeCritical > relativeWarning;
+  const limits = MonitoringSettings.inclination(inclination);
   return Object.freeze({
     towerId,
     baseline: GravityTilt.hasAngles(baseline) ? Object.freeze({
@@ -295,7 +293,7 @@ function readMonitoring(monitoring, towerId) {
       ...(Number.isSafeInteger(baseline.effectiveFrom) && baseline.effectiveFrom >= 0
         ? { effectiveFrom: baseline.effectiveFrom } : {})
     }) : null,
-    inclination: validLimits ? Object.freeze({ x, y, criticalMultiplier, relativeWarning, relativeCritical }) : null,
+    inclination: limits ? Object.freeze(limits) : null,
     ...(Number.isSafeInteger(spatialTiltFrom) && spatialTiltFrom >= 0 ? { spatialTiltFrom } : {}),
     ...(Number.isSafeInteger(coordinateFrom) && coordinateFrom >= 0 ? { coordinateFrom } : {}),
     ...(periods.length ? { measurementPeriods: periods } : {}),

@@ -81,9 +81,9 @@ Authenticated Web Browser --(HTTPS POST)--> Supabase sensor-data Edge Function
 | `SENSOR_SPATIAL_TILT_FROM` | For explicit legacy Z provenance | Verified time when the current Z convention started on TWR-01. | `2026-10-07T07:00:00+07:00` |
 | `SENSOR_COORDINATE_FROM` | No | Verified start of the current X/Y convention on TWR-01 if separate from Z. | `2026-10-07T07:00:00+07:00` |
 | `SENSOR_MEASUREMENT_PERIODS` | No | JSON array that replaces the default catalog. See [metadata and alert rules](INCLINATION_ALGORITHM.md#metadata-của-các-giai-đoạn-đo). | See [default catalog](../config/measurement-periods.json). |
-| `ALERT_TILT_X` | No | Roll component warning threshold (default `0.5°`). | `0.5` |
-| `ALERT_TILT_Y` | No | Pitch component warning threshold (default `0.5°`). | `0.5` |
-| `ALERT_RELATIVE_TILT_WARNING` | No | Relative tilt warning threshold (default `0.5°`). | `0.5` |
+| `ALERT_TILT_X` | No | Roll component warning threshold (default `0.30°`). | `0.30` |
+| `ALERT_TILT_Y` | No | Pitch component warning threshold (default `0.30°`). | `0.30` |
+| `ALERT_RELATIVE_TILT_WARNING` | No | Relative tilt warning threshold (default `0.30°`). | `0.30` |
 | `ALERT_RELATIVE_TILT_CRITICAL` | No | Relative tilt critical threshold (default `0.75°`). | `0.75` |
 | `ALERT_BATTERY_WARNING` | No | Low battery warning threshold in Volts (default: `12.8`). | `12.8` |
 | `ALERT_BATTERY_CRITICAL` | No | Critical battery threshold in Volts (default: `10.0`). | `10.0` |
@@ -222,3 +222,10 @@ Add the same `SENSOR_MONITORING_WRITE_SECRET` to Apps Script **Script Properties
 In **System Settings → MPU6050 Reference**, select a tower that has a sensor sheet. Enter the measured reference X and Y, and enter the verified Structural Tilt reference Z if available. You can also change the individual warning thresholds and the relative warning and critical thresholds. Select **Save MPU6050 settings**. **Reload settings** discards the draft and reloads the server's values.
 
 A successful save adds a revision for that tower, effective from the next whole second. Existing Sheet rows, active firmware settings, and historical baseline and threshold values are retained. The MPU6050 settings save separately from the battery settings' Apply button. If a change from another session was saved first, reload before editing again.
+
+### Release checklist for baseline and alert policy
+
+- Publish the Website, update the existing Apps Script deployment and deploy Supabase `sensor-data` from the same revision. Run `node scripts/build.cjs --check` first.
+- Keep `SENSOR_MONITORING_SETTINGS:<Tower ID>`, the monitoring write secret on both services, and the Apps Script email state and queue. Preserve configured thresholds unless an operator approves a change. Existing explicit values, including earlier defaults written into Script Properties, take precedence over the new code defaults.
+- Verify `SENSOR_MEASUREMENT_PERIODS` against the installed firmware, inclusive time bounds, axis convention and Z meaning. Use `yaw` for verified Yaw and `unknown` for unverified Z. A missing period can use an explicitly verified legacy X/Y or Z start on TWR-01. Baseline writes require a verified X/Y convention.
+- Dashboard history and settings support named towers with individual Sheets. The existing Master ingestion and Apps Script email trigger serve TWR-01. No firmware or telemetry routing change is required for this release.

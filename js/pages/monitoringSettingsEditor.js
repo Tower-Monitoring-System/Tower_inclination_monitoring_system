@@ -1,5 +1,5 @@
-import { GravityTilt } from "../logic/gravityTilt.js?v=20261220.4";
-import { MeasurementPeriods } from "../logic/historyPeriods.js?v=20261220.4";
+import { GravityTilt } from "../logic/gravityTilt.js?v=20261220.5";
+import { MeasurementPeriods } from "../logic/historyPeriods.js?v=20261220.5";
 import { MonitoringSettings } from "../logic/monitoringSettings.js";
 import { renderTowerSelect, resolveSelectedTowerId } from "../logic/towerSelection.js";
 

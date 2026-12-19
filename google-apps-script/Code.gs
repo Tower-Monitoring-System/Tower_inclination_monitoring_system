@@ -6,7 +6,7 @@ const GravityTilt = (() => {
   const maximumAgeMs = 90 * 60 * 1000;
   const futureToleranceMs = 60 * 1000;
   const defaults = Object.freeze({
-    x: 0.5, y: 0.5, criticalMultiplier: 1.5, relativeWarning: 0.5, relativeCritical: 0.75
+    x: 0.30, y: 0.30, relativeWarning: 0.30, relativeCritical: 0.75
   });
 
   function isAngle(value) {
@@ -102,23 +102,24 @@ const GravityTilt = (() => {
 
   function level(value, warning, critical) {
     // Inclusive boundaries tolerate floating-point error in vector reconstruction.
-    if (value >= critical - 1e-12) return "critical";
+    if (critical !== null && value >= critical - 1e-12) return "critical";
     return value >= warning - 1e-12 ? "warning" : "normal";
   }
 
   function assess(measurement, thresholds = defaults) {
     if (!Number.isFinite(measurement?.relativeTiltDegrees)) return null;
     const { components, relativeTiltDegrees } = measurement;
-    const { x, y, criticalMultiplier, relativeWarning, relativeCritical } = thresholds;
+    const { x, y, relativeWarning, relativeCritical } = thresholds;
     const candidates = [
-      ["x", Math.abs(components?.x ?? 0), x, x * criticalMultiplier],
-      ["y", Math.abs(components?.y ?? 0), y, y * criticalMultiplier],
+      ["x", Math.abs(components?.x ?? 0), x, null],
+      ["y", Math.abs(components?.y ?? 0), y, null],
       ["relative", relativeTiltDegrees, relativeWarning, relativeCritical]
     ];
     const levels = {};
     let highest = null;
     let priority = -1;
     for (const [axis, value, threshold, criticalThreshold] of candidates) {
+      // Per-axis limits are Warning only. Critical is decided by the relative vector angle.
       const severity = level(value, threshold, criticalThreshold);
       const rank = severity === "critical" ? 2 : severity === "warning" ? 1 : 0;
       const ratio = value / (rank === 2 ? criticalThreshold : threshold);
@@ -175,7 +176,7 @@ const MeasurementPeriods = (() => {
           !(effectiveThrough === null ||
             (Number.isSafeInteger(effectiveThrough) && effectiveThrough >= effectiveFrom)) ||
           ![folded, principal, unknown].includes(coordinateConvention) ||
-          ![structural, unknown].includes(zConvention) ||
+          ![structural, "yaw", unknown].includes(zConvention) ||
           !["raw", "three-records"].includes(aggregation) ||
           (aggregation === "three-records" && effectiveThrough === null)) return [];
 
@@ -207,16 +208,19 @@ const MeasurementPeriods = (() => {
 
   function policyAt(reading, configuration, now, towerId) {
     const timestamp = reading.timestamp;
+    if (configuration.towerId && configuration.towerId !== towerId) return ambiguous;
     const period = periodAt(configuration.measurementPeriods, towerId, timestamp);
     if (period) return period;
-
-    if (configuration.towerId && configuration.towerId !== towerId) return ambiguous;
-    const baseline = GravityTilt.baselineAt(configuration.baseline, timestamp, now);
-    const xyFrom = configuration.coordinateFrom ?? configuration.spatialTiltFrom;
-    const coordinateConvention = baseline || GravityTilt.isFresh(timestamp, now) ||
+    const boundary = lastPeriodEnd(configuration.measurementPeriods, towerId, timestamp);
+    const legacyBaseline = configuration.baseline;
+    const baseline = boundary >= 0 && Number.isFinite(legacyBaseline?.effectiveFrom) && legacyBaseline.effectiveFrom <= boundary ? null
+      : GravityTilt.baselineAt(legacyBaseline, timestamp, now);
+    const xyFrom = Number.isFinite(configuration.coordinateFrom) && configuration.coordinateFrom > boundary ? configuration.coordinateFrom : null;
+    const zFrom = Number.isFinite(configuration.spatialTiltFrom) && configuration.spatialTiltFrom > boundary ? configuration.spatialTiltFrom : null;
+    const coordinateConvention = baseline ||
       (Number.isFinite(xyFrom) && timestamp >= xyFrom) ? folded : unknown;
-    return { baseline, coordinateConvention, effectiveFrom: configuration.spatialTiltFrom,
-      zConvention: Number.isFinite(configuration.spatialTiltFrom) ? structural : unknown };
+    return { baseline, coordinateConvention, effectiveFrom: zFrom,
+      zConvention: Number.isFinite(zFrom) ? structural : unknown };
   }
 
   function referenceScope(periods, towerId, timestamp) {
@@ -224,15 +228,18 @@ const MeasurementPeriods = (() => {
     if (period === ambiguous || period?.coordinateConvention === unknown) return null;
     if (period) return JSON.stringify([period.firmware, period.coordinateConvention, period.effectiveFrom]);
     // A settings revision cannot cross even a finished firmware or calibration period.
-    const previousEnd = (periods ?? []).reduce((latest, entry) =>
+    return "unprofiled:" + lastPeriodEnd(periods, towerId, timestamp);
+  }
+
+  function lastPeriodEnd(periods, towerId, timestamp) {
+    return (periods ?? []).reduce((latest, entry) =>
       entry.towerId === towerId && entry.effectiveThrough !== null && entry.effectiveThrough < timestamp
         ? Math.max(latest, entry.effectiveThrough) : latest, -1);
-    return "unprofiled:" + previousEnd;
   }
 
   function selectedSettings(configuration, timestamp, towerId, now = timestamp) {
     const policy = policyAt({ timestamp }, configuration, now, towerId);
-    if (!configuration.settingsRevisions?.length) {
+    if (!configuration.settingsRevisions?.length || (configuration.towerId && configuration.towerId !== towerId)) {
       return { policy, baseline: policy.baseline, inclination: configuration.inclination };
     }
     const scope = referenceScope(configuration.measurementPeriods, towerId, timestamp);
@@ -241,8 +248,7 @@ const MeasurementPeriods = (() => {
       policy,
       reference,
       baseline: reference?.baseline ?? policy.baseline ?? null,
-      inclination: limits ? { ...limits, criticalMultiplier: configuration.inclination?.criticalMultiplier ?? GravityTilt.defaults.criticalMultiplier }
-        : configuration.inclination
+      inclination: limits ?? configuration.inclination
     };
   }
 
@@ -250,7 +256,7 @@ const MeasurementPeriods = (() => {
     if (!GravityTilt.isPlausibleTimestamp(reading?.timestamp, now)) return {};
     const { policy, reference, baseline: selectedBaseline, inclination } =
       selectedSettings(configuration, reading.timestamp, towerId, now);
-    const convention = reference && policy.coordinateConvention === unknown ? folded : policy.coordinateConvention;
+    const convention = policy.coordinateConvention;
     const angles = coordinateReading(reading, convention);
     const baseline = coordinateReading(selectedBaseline, convention);
     const frame = GravityTilt.referenceFrame(baseline);
@@ -261,6 +267,10 @@ const MeasurementPeriods = (() => {
       orientation,
       currentVector,
       baselineVector: frame?.vertical ?? null,
+      referenceKey: baseline ? JSON.stringify([
+        referenceScope(configuration.measurementPeriods, towerId, reading.timestamp),
+        reference?.effectiveFrom ?? selectedBaseline.effectiveFrom ?? null, baseline.x, baseline.y
+      ]) : null,
       assessment: inclination ? GravityTilt.assess(orientation, inclination) : null,
       structuralTiltDegrees: policy.zConvention === structural
         ? GravityTilt.structuralTiltAt(reading, policy.effectiveFrom, now, policy.effectiveThrough) : null
@@ -1945,8 +1955,7 @@ function diagnoseEmailAlertService() {
       result.reason = !current ? (snapshot.latestReading ? "STALE_SHEET_READING" : "NO_VALID_SHEET_READINGS")
         : current.level === "normal" ? "NORMAL"
           : queue.length > 0 ? "EMAIL_PENDING_OR_RETRYING"
-            : state.currentLevel === "normal" ||
-              (state.currentLevel === "warning" && current.level === "critical") ||
+            : hasAlertTransition_(state.channels, state.currentLevel, current.channels, current.level) ||
               state.lastEmailSentAt === 0 || Date.now() >= result.nextReminderAt
               ? "READY_TO_SEND" : "WAITING_RECHECK";
     }
@@ -2018,16 +2027,23 @@ function getMeasurementPeriods_(source, towerId) {
   try {
     // A supplied catalog replaces the checked-in records, so periods cannot overlap across sources.
     var records = saved === null ? DEFAULT_MEASUREMENT_PERIODS : JSON.parse(saved);
-    if (!Array.isArray(records)) throw new TypeError("Expected an array of measurement periods");
-    return MeasurementPeriods.normalize(records.filter(record => record?.towerId === towerId).map(record => ({
+    if (!Array.isArray(records) || records.some(record => typeof record?.towerId !== "string" || !record.towerId.trim())) {
+      throw new TypeError("Expected an array of measurement periods with tower IDs");
+    }
+    var selected = records.filter(record => record.towerId === towerId);
+    var periods = MeasurementPeriods.normalize(selected.map(record => ({
       ...record,
       effectiveFrom: parseMonitoringTimestamp_(record.effectiveFrom) ?? undefined,
       effectiveThrough: record.effectiveThrough === null ? null :
         parseMonitoringTimestamp_(record.effectiveThrough) ?? undefined
     })), towerId);
+    if (periods.length !== selected.length) throw new TypeError("Invalid period metadata for " + towerId);
+    return periods;
   } catch (error) {
     console.warn("[MONITORING][PERIODS] " + error.message);
-    return [];
+    // Preserve raw rows, but block inferred orientation even when legacy fallbacks exist.
+    return [{ towerId: towerId, firmware: "unverified", effectiveFrom: 0, effectiveThrough: null,
+      coordinateConvention: "unknown", zConvention: "unknown", aggregation: "raw", baseline: null }];
   }
 }
 
@@ -2087,8 +2103,9 @@ function writeMonitoringSettings_(request, properties, towerId) {
     var scope = MeasurementPeriods.referenceScope(monitoring.measurementPeriods, towerId, effectiveFrom);
     var current = MeasurementPeriods.selectedSettings(monitoring, effectiveFrom, towerId);
     if (edits.baseline && (scope === null ||
+        current.policy.coordinateConvention === "unknown" ||
         (current.policy.coordinateConvention === "roll-principal-pitch" && Math.abs(edits.baseline.y) > 90))) {
-      return monitoringWriteError_("INVALID_SETTINGS", "The reference does not match this tower’s active coordinate convention.");
+      return monitoringWriteError_("INVALID_SETTINGS", "Verify this tower’s active coordinate convention before saving its baseline.");
     }
 
     revisions.push({ effectiveFrom, ...edits, ...(edits.baseline ? { scope: scope } : {}) });
@@ -2115,10 +2132,11 @@ function getInclinationConfig_(source, towerId = TELEMETRY_TOWER_ID) {
   if (towerId === TELEMETRY_TOWER_ID && parseBooleanProperty_(source.getProperty(ALERT_BASELINE_CONFIRMED_PROPERTY), false)) {
     var x = normalizeNumber_(source.getProperty(ALERT_INITIAL_X_PROPERTY), -180, 180);
     var y = normalizeNumber_(source.getProperty(ALERT_INITIAL_Y_PROPERTY), -180, 180);
-    if (x !== null && y !== null) {
+    var rawEffectiveFrom = source.getProperty(ALERT_BASELINE_EFFECTIVE_FROM_PROPERTY);
+    var effectiveFrom = parseMonitoringTimestamp_(rawEffectiveFrom);
+    if (x !== null && y !== null && (!rawEffectiveFrom || effectiveFrom !== null)) {
       baseline = { x: x, y: y };
       var z = normalizeNumber_(source.getProperty(ALERT_INITIAL_Z_PROPERTY), 0, 180);
-      var effectiveFrom = parseMonitoringTimestamp_(source.getProperty(ALERT_BASELINE_EFFECTIVE_FROM_PROPERTY));
       if (z !== null) baseline.z = z;
       if (effectiveFrom !== null) baseline.effectiveFrom = effectiveFrom;
     }
@@ -2128,7 +2146,6 @@ function getInclinationConfig_(source, towerId = TELEMETRY_TOWER_ID) {
     var configured = {
       x: finitePropertyNumber_(source, ALERT_TILT_X_PROPERTY, defaults.x, 0.1, 90),
       y: finitePropertyNumber_(source, ALERT_TILT_Y_PROPERTY, defaults.y, 0.1, 90),
-      criticalMultiplier: defaults.criticalMultiplier,
       relativeWarning: finitePropertyNumber_(source, ALERT_RELATIVE_WARNING_PROPERTY, defaults.relativeWarning, 0.1, 180),
       relativeCritical: finitePropertyNumber_(source, ALERT_RELATIVE_CRITICAL_PROPERTY, defaults.relativeCritical, 0.1, 180)
     };
@@ -2244,7 +2261,8 @@ function finitePropertyNumber_(properties, key, fallback, minimum, maximum) {
 
 function defaultAlertEngineState_() {
   return {
-    version: 3,
+    version: 4,
+    channels: null,
     currentLevel: "normal",
     lastEmailSentAt: 0,
     latestReading: null,
@@ -2264,6 +2282,11 @@ function loadAlertEngineState_(properties) {
     if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
       if (parsed.currentLevel === "warning" || parsed.currentLevel === "critical") {
         state.currentLevel = parsed.currentLevel;
+      }
+      if (parsed.channels && ["normal", "warning", "critical"].includes(parsed.channels.inclination) &&
+          ["normal", "warning", "critical"].includes(parsed.channels.battery)) {
+        state.channels = { inclination: parsed.channels.inclination, battery: parsed.channels.battery,
+          reference: typeof parsed.channels.reference === "string" ? parsed.channels.reference : null };
       }
       state.lastEmailSentAt =
         Number.isFinite(Number(parsed.lastEmailSentAt)) && Number(parsed.lastEmailSentAt) >= 0
@@ -2286,7 +2309,7 @@ function latestStoredAlertReading_(readings) {
   var latest = null;
   readings.forEach(function (reading) {
     if (GravityTilt.hasAngles(reading) && Number.isFinite(reading.timestampMs) &&
-        GravityTilt.isAngle(reading.z) && Number.isFinite(reading.battery) &&
+        (reading.z == null || GravityTilt.isAngle(reading.z)) && Number.isFinite(reading.battery) &&
         (!latest || reading.timestampMs >= latest.timestampMs)) {
       latest = reading;
     }
@@ -2406,6 +2429,7 @@ function assessCurrentEmailAlert_(state, config, now = Date.now()) {
     reading: reading,
     measurement: measurement,
     structuralTilt: sample.structuralTiltDegrees,
+    channels: { inclination: inclination?.level ?? "normal", battery: battery.level, reference: sample.referenceKey },
     level: level,
     warnings: buildActiveEmailWarnings_(inclination, battery, config),
     inclination: inclination
@@ -2415,14 +2439,16 @@ function assessCurrentEmailAlert_(state, config, now = Date.now()) {
 function evaluateEmailAlertState_(state, queue, config, now) {
   var current = assessCurrentEmailAlert_(state, config, now);
   var previousLevel = state.currentLevel;
+  var previous = state.channels;
+  var channels = current?.channels ?? { inclination: "normal", battery: "normal", reference: null };
+  state.channels = channels;
   state.currentLevel = current ? current.level : "normal";
   if (state.currentLevel === "normal") {
     state.lastEmailSentAt = 0;
     return { state: state, queue: [], changed: false };
   }
 
-  var transition = previousLevel === "normal" ||
-    (previousLevel === "warning" && state.currentLevel === "critical");
+  var transition = hasAlertTransition_(previous, previousLevel, channels, state.currentLevel);
   var reminderDue = state.lastEmailSentAt > 0 &&
     now - state.lastEmailSentAt >= config.recheckMinutes * 60 * 1000;
   // A pending/retrying/in-flight email already covers this reminder. A new
@@ -2436,6 +2462,17 @@ function evaluateEmailAlertState_(state, queue, config, now) {
     ));
   }
   return { state: state, queue: queue, changed: changed };
+}
+
+function hasAlertTransition_(previous, previousLevel, current, currentLevel) {
+  if (!previous) return alertEscalated_(previousLevel, currentLevel);
+  return alertEscalated_(previous.battery, current.battery) ||
+    (current.inclination !== "normal" && (previous.reference !== current.reference ||
+      alertEscalated_(previous.inclination, current.inclination)));
+}
+
+function alertEscalated_(before, after) {
+  return after !== "normal" && (before === "normal" || (before === "warning" && after === "critical"));
 }
 
 function telemetryTimestampMs_(telemetry) {
@@ -2728,7 +2765,7 @@ function leaseNextEmailAlert_(properties, config, refreshFromSheet) {
     }
 
     var token = Utilities.getUuid();
-    var current = assessCurrentEmailAlert_(result.state, config);
+    var current = assessCurrentEmailAlert_(result.state, config, now);
     // Rebuild on every attempt: never resend stale values from an old event.
     queue[eventIndex].templateParams = buildEmailAlertEvent_(
       current.reading, current.measurement, current.structuralTilt, current.warnings, config, queue[eventIndex].reason

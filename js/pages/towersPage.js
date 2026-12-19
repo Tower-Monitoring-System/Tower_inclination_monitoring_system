@@ -1,9 +1,9 @@
-import { createAlertConfiguration } from "../core/settingsDefaults.js?v=20261220.4";
-import { TowerTrendChart } from "../components/TowerTrendChart.js?v=20261220.4";
-import { TowerVectorChart } from "../components/TowerVectorChart.js?v=20261220.4";
-import { GravityTilt } from "../logic/gravityTilt.js?v=20261220.4";
-import { MeasurementPeriods } from "../logic/historyPeriods.js?v=20261220.4";
-import { TOWERS_CONFIG } from "../core/config.js?v=20261220.4";
+import { createAlertConfiguration } from "../core/settingsDefaults.js?v=20261220.5";
+import { TowerTrendChart } from "../components/TowerTrendChart.js?v=20261220.5";
+import { TowerVectorChart } from "../components/TowerVectorChart.js?v=20261220.5";
+import { GravityTilt } from "../logic/gravityTilt.js?v=20261220.5";
+import { MeasurementPeriods } from "../logic/historyPeriods.js?v=20261220.5";
+import { TOWERS_CONFIG } from "../core/config.js?v=20261220.5";
 import {
   createTowerViewModel,
   latestFreshTowerReading,
@@ -11,7 +11,7 @@ import {
   mergeTowerReadings,
   normalizeTowerReading,
   shiftLocalDate
-} from "../logic/towerMonitoringProcessor.js?v=20261220.4";
+} from "../logic/towerMonitoringProcessor.js?v=20261220.5";
 
 const STATUS_LABELS = Object.freeze({
   normal: "Stable",

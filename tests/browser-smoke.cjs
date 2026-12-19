@@ -19,7 +19,7 @@ const sdk = `export function createClient() {
   }; } };
 }`;
 new (require('node:vm').Script)(sdk.replace('export function', 'function'));
-const monitoring = { baseline: { x: 0, y: 0 }, spatialTiltFrom: Date.parse("2026-10-07T00:00:00+07:00"),
+const monitoring = { baseline: { x: 0, y: 0 }, coordinateFrom: Date.parse("2026-10-07T00:00:00+07:00"), spatialTiltFrom: Date.parse("2026-10-07T00:00:00+07:00"),
   inclination: { x: 0.5, y: 0.5, criticalMultiplier: 1.5, relativeWarning: 0.5, relativeCritical: 0.75 } };
 const contentTypes = {
   '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css',
@@ -89,7 +89,7 @@ const initialRows = [
           headers: { 'Access-Control-Allow-Origin': '*', 'Access-Control-Allow-Headers': '*', 'Access-Control-Allow-Methods': 'POST, OPTIONS' } });
         const request = route.request().postDataJSON();
         const { towerId } = request;
-        const otherMonitoring = { settings: { revision: 0, writeEnabled: true, baseline: null, inclination: monitoring.inclination } };
+        const otherMonitoring = { coordinateFrom: monitoring.coordinateFrom, settings: { revision: 0, writeEnabled: true, baseline: null, inclination: monitoring.inclination } };
         if (request.action === 'write-monitoring') {
           assert.equal(towerId, 'TWR-01');
           assert.equal(request.revision, 0);

@@ -141,3 +141,20 @@ test("plot positions and hover use time rather than array index", async () => {
   assert.equal(chart.nearestReading(start + 2 * hour), 1);
   assert.equal(chart.nearestReading(start + 3 * hour), 2);
 });
+
+test("unverified metadata and Yaw never promote raw Z or freshness into a coordinate proof", async () => {
+  const { MeasurementPeriods, GravityTilt } = await getModules();
+  const recent = reading(9);
+  assert.equal(MeasurementPeriods.evaluate(recent, {}, now, towerId).orientation, null);
+  const yaw = { ...period, zConvention: "yaw", aggregation: "raw", effectiveThrough: null };
+  const measurementPeriods = MeasurementPeriods.normalize([yaw], towerId);
+  const config = { measurementPeriods, inclination: GravityTilt.defaults, spatialTiltFrom: start };
+  const sample = MeasurementPeriods.evaluate(recent, config, now, towerId);
+  assert.ok(sample.orientation.absoluteTiltDegrees > 0);
+  assert.equal(sample.structuralTiltDegrees, null);
+  assert.equal(MeasurementPeriods.evaluate(recent, config, now, "TWR-08").orientation, null);
+  const conflicting = { ...config, coordinateFrom: start, measurementPeriods: [yaw, { ...yaw, firmware: "other" }] };
+  const result = MeasurementPeriods.evaluate(recent, conflicting, now, towerId);
+  assert.equal(result.orientation, null);
+  assert.equal(result.structuralTiltDegrees, null);
+});

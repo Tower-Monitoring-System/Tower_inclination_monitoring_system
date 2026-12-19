@@ -372,7 +372,7 @@ function normalizeMeasurementPeriods(value: unknown, towerId: unknown) {
         !Number.isSafeInteger(effectiveFrom) || effectiveFrom < 0 ||
         !(effectiveThrough === null || (Number.isSafeInteger(effectiveThrough) && effectiveThrough >= effectiveFrom)) ||
         !["roll-folded-pitch", "roll-principal-pitch", "unknown"].includes(coordinateConvention) ||
-        !["structural-tilt", "unknown"].includes(zConvention) || !["raw", "three-records"].includes(aggregation) ||
+        !["structural-tilt", "yaw", "unknown"].includes(zConvention) || !["raw", "three-records"].includes(aggregation) ||
         (aggregation === "three-records" && effectiveThrough === null)) return [];
     const x = normalizeNumber(baseline?.x, -180, 180);
     const y = normalizeNumber(baseline?.y, -180, 180);
@@ -397,10 +397,9 @@ function normalizeMonitoring(value: unknown, towerId: unknown) {
   };
   const x = normalizeNumber(inclination?.x, 0.1, 90);
   const y = normalizeNumber(inclination?.y, 0.1, 90);
-  const criticalMultiplier = normalizeNumber(inclination?.criticalMultiplier, 1, 10);
   const relativeWarning = normalizeNumber(inclination?.relativeWarning, 0.1, 180);
   const relativeCritical = normalizeNumber(inclination?.relativeCritical, 0.1, 180);
-  const validLimits = x !== null && y !== null && criticalMultiplier !== null &&
+  const validLimits = x !== null && y !== null &&
     relativeWarning !== null && relativeCritical !== null && relativeCritical > relativeWarning;
 
   const baselineX = normalizeNumber(baseline?.x, -180, 180);
@@ -417,7 +416,7 @@ function normalizeMonitoring(value: unknown, towerId: unknown) {
       x: baselineX, y: baselineY, ...(z === null ? {} : { z }),
       ...(effectiveFrom === null ? {} : { effectiveFrom })
     },
-    inclination: validLimits ? { x, y, criticalMultiplier, relativeWarning, relativeCritical } : null,
+    inclination: validLimits ? { x, y, relativeWarning, relativeCritical } : null,
     ...(from === null ? {} : { spatialTiltFrom: from }),
     ...(xyFrom === null ? {} : { coordinateFrom: xyFrom }),
     ...(periods.length ? { measurementPeriods: periods } : {}),

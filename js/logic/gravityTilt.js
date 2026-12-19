@@ -5,7 +5,7 @@ export const GravityTilt = (() => {
   const maximumAgeMs = 90 * 60 * 1000;
   const futureToleranceMs = 60 * 1000;
   const defaults = Object.freeze({
-    x: 0.5, y: 0.5, criticalMultiplier: 1.5, relativeWarning: 0.5, relativeCritical: 0.75
+    x: 0.30, y: 0.30, relativeWarning: 0.30, relativeCritical: 0.75
   });
 
   function isAngle(value) {
@@ -101,23 +101,24 @@ export const GravityTilt = (() => {
 
   function level(value, warning, critical) {
     // Inclusive boundaries tolerate floating-point error in vector reconstruction.
-    if (value >= critical - 1e-12) return "critical";
+    if (critical !== null && value >= critical - 1e-12) return "critical";
     return value >= warning - 1e-12 ? "warning" : "normal";
   }
 
   function assess(measurement, thresholds = defaults) {
     if (!Number.isFinite(measurement?.relativeTiltDegrees)) return null;
     const { components, relativeTiltDegrees } = measurement;
-    const { x, y, criticalMultiplier, relativeWarning, relativeCritical } = thresholds;
+    const { x, y, relativeWarning, relativeCritical } = thresholds;
     const candidates = [
-      ["x", Math.abs(components?.x ?? 0), x, x * criticalMultiplier],
-      ["y", Math.abs(components?.y ?? 0), y, y * criticalMultiplier],
+      ["x", Math.abs(components?.x ?? 0), x, null],
+      ["y", Math.abs(components?.y ?? 0), y, null],
       ["relative", relativeTiltDegrees, relativeWarning, relativeCritical]
     ];
     const levels = {};
     let highest = null;
     let priority = -1;
     for (const [axis, value, threshold, criticalThreshold] of candidates) {
+      // Per-axis limits are Warning only. Critical is decided by the relative vector angle.
       const severity = level(value, threshold, criticalThreshold);
       const rank = severity === "critical" ? 2 : severity === "warning" ? 1 : 0;
       const ratio = value / (rank === 2 ? criticalThreshold : threshold);

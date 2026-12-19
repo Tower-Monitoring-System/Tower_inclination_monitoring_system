@@ -27,11 +27,11 @@ Website và Apps Script đánh giá từng mẫu đã được Node lọc. Độ
 
 | Mức độ | Độ nghiêng tương đối mặc định |
 | :--- | :--- |
-| Normal | Dưới 0,5° |
-| Warning | Từ 0,5° đến dưới 0,75° |
+| Normal | Dưới 0,30° |
+| Warning | Từ 0,30° đến dưới 0,75° |
 | Critical | Từ 0,75° |
 
-Các ngưỡng X và Y vẫn áp dụng cho hai thành phần góc nghiêng trong mặt phẳng baseline. Ngưỡng Critical của từng thành phần bằng 1,5 lần ngưỡng Warning. Hệ thống lấy mức nghiêm trọng cao nhất trong ba phép đánh giá. Cảnh báo kết cấu cần baseline đã xác nhận. Xem [thuật toán và quy trình xác nhận baseline](INCLINATION_ALGORITHM.md).
+Các ngưỡng X và Y áp dụng cho hai thành phần góc nghiêng trong mặt phẳng baseline và chỉ kích hoạt Warning. Chỉ góc tương đối có ngưỡng Critical. Ngưỡng tùy chỉnh của Tower được áp dụng từ thời điểm đã lưu. Cảnh báo kết cấu cần baseline đã xác nhận. Xem [thuật toán và quy trình xác nhận baseline](INCLINATION_ALGORITHM.md).
 
 ### 2.2. Điện áp Pin (Battery Voltage)
 
@@ -148,7 +148,7 @@ Ngoài việc hiển thị trên giao diện người dùng, hệ thống còn t
 1. **Điều kiện kích hoạt gửi mail:**
    * Khi trạng thái chuyển từ `Normal` $\rightarrow$ `Warning` hoặc `Critical`.
    * Khi trạng thái leo thang (escalation) từ `Warning` $\rightarrow$ `Critical`.
-   * Chu kỳ nhắc lại mặc định 60 phút. Tại lần gửi hoặc thử lại, hệ thống kiểm tra trạng thái và tạo nội dung từ mẫu mới nhất. Mẫu quá 90 phút dừng email nhắc cho đến khi có dữ liệu mới.
+   * Pin và độ nghiêng có trạng thái riêng. Khi có cảnh báo mới, mức tăng hoặc mẫu vi phạm dưới baseline mới, email cập nhật liệt kê các cảnh báo đang hoạt động. Trạng thái và hàng đợi được lưu để tránh gửi lặp sau khi khởi động lại. Chu kỳ nhắc lại mặc định 60 phút. Tại lần gửi hoặc thử lại, hệ thống kiểm tra trạng thái và tạo nội dung từ mẫu mới nhất. Mẫu quá 90 phút dừng email nhắc cho đến khi có dữ liệu mới.
 2. **Nội dung email tự động điền:**
    * Tên tháp (`tower_id`), thời điểm ghi nhận (`detected_at`).
    * Mức độ nghiêm trọng (`severity`), tổng số lượng lỗi (`alert_count`).

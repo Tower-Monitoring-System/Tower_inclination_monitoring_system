@@ -273,7 +273,7 @@ test('the response preserves the upstream history limit flag without deriving it
 
 test('authenticated monitoring metadata is allowlisted, tower-scoped, and historical Z stays raw', async () => {
   const h = harness();
-  const inclination = { x: 0.5, y: 0.4, criticalMultiplier: 1.5, relativeWarning: 0.6, relativeCritical: 0.9 };
+  const inclination = { x: 0.5, y: 0.4, relativeWarning: 0.6, relativeCritical: 0.9 };
   const effectiveFrom = Date.parse('2026-10-07T08:30:00+07:00');
   const spatialTiltFrom = Date.parse('2026-10-07T07:00:00+07:00');
   const period = {

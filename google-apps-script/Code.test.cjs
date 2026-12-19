@@ -218,21 +218,21 @@ test('critical to warning sends no immediate mail, warning to critical sends aga
   assert.equal(h.sent.length, 2);
 });
 
-test('uses overall severity rather than notifying each component separately', () => {
+test('queues a combined update for a newly active alarm and an escalation', () => {
   const h = harness();
   h.process({ x: 0.6 });
   h.send();
   h.advance(2 * MINUTE);
   h.process({ x: 0.6, battery: 12 });
   h.send();
-  assert.equal(h.sent.length, 1, 'the tower remains WARNING');
+  assert.equal(h.sent.length, 2, 'a new battery warning updates the combined notification');
   h.advance(2 * MINUTE);
   h.process({ x: 0.6, battery: 9 });
   h.send();
-  assert.equal(h.sent.length, 2);
-  assert.equal(h.sent[1].severity, 'CRITICAL');
-  assert.match(h.sent[1].subject, /^\[CRITICAL\]/);
-  assert.equal(h.sent[1].alert_count, '2');
+  assert.equal(h.sent.length, 3);
+  assert.equal(h.sent[2].severity, 'CRITICAL');
+  assert.match(h.sent[2].subject, /^\[CRITICAL\]/);
+  assert.equal(h.sent[2].alert_count, '2');
 });
 
 test('return to normal cancels an undelivered warning and stops reminders', () => {
@@ -445,7 +445,7 @@ test('timer reads existing Sheet data after setup without any telemetry POST', (
   h.tick();
   assert.equal(h.sent.length, 1, 'setup must not leave the timer blind to existing Sheet data');
   assert.equal(h.sent[0].severity, 'CRITICAL');
-  assert.match(h.sent[0].alert_message, /Y-axis inclination reached 3\.28/);
+  assert.match(h.sent[0].alert_message, /Relative tilt reached 3\.37/);
   assert.equal(h.sent[0].battery, '13.41');
   h.advance(MINUTE);
   h.tick();
@@ -661,4 +661,28 @@ test('yaw reset at steady Roll and Legacy Pitch leaves the alert level unchanged
   assert.equal(h.sent.length, 0);
   assert.equal(h.context.diagnoseEmailAlertService().relativeTiltDegrees, 0);
   assert.deepEqual(h.sheetRows.map(row => row[4]), [179, 0]);
+});
+
+test('baseline changes start a new inclination notification even when battery already holds the same severity', () => {
+  const h = harness();
+  h.process({ x: 0.6, battery: 12 });
+  h.send();
+  assert.equal(h.sent.length, 1);
+  h.advance(MINUTE);
+  const effectiveFrom = Date.parse('2026-10-07T09:01:00+07:00');
+  h.values['SENSOR_MONITORING_SETTINGS:TWR-01'] = JSON.stringify([
+    { effectiveFrom, scope: 'unprofiled:' + Date.parse('2026-09-11T08:03:34+07:00'), baseline: { x: .1, y: 0 } }
+  ]);
+  h.process({ x: 0.6, battery: 12 });
+  h.send();
+  assert.equal(h.sent.length, 2, 'new baseline receives its own warning even at the same severity');
+  assert.equal(h.sent[1].relative_tilt, '0.50°');
+  assert.equal(h.sent[1].severity, 'WARNING');
+  h.advance(MINUTE);
+  const restarted = harness({ ...h.values });
+  restarted.setNow('2026-10-07T09:02:00+07:00');
+  restarted.process({ x: 0.6, battery: 12 });
+  restarted.send();
+  assert.equal(restarted.sent.length, 0, 'persisted reference and channel state suppress duplicate sends');
+  assert.equal(restarted.context.diagnoseEmailAlertService().relativeTiltDegrees.toFixed(2), '0.50');
 });

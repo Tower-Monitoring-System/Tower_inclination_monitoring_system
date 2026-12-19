@@ -145,7 +145,9 @@ test('a configured metadata catalog replaces seed periods without applying anoth
   assert.equal(metadata.measurementPeriods[0].firmware, "rev-b");
   assert.deepEqual(metadata.measurementPeriods[0].baseline, { x: 2, y: -3 });
   h.properties.SENSOR_MEASUREMENT_PERIODS = 'broken';
-  assert.equal(h.read().meta.monitoring.measurementPeriods, undefined);
+  const invalid = h.read();
+  assert.equal(invalid.meta.monitoring.measurementPeriods[0].coordinateConvention, 'unknown');
+  assert.equal(invalid.data.length, 1);
 });
 
 test('authorized reads expose the confirmed baseline and export distinct start times for baseline and Z', () => {
@@ -173,7 +175,7 @@ test('authorized reads expose the confirmed baseline and export distinct start t
       zConvention: "structural-tilt",
       aggregation: "three-records"
     }],
-    inclination: { x: 0.5, y: 0.5, criticalMultiplier: 1.5, relativeWarning: 0.6, relativeCritical: 0.9 }
+    inclination: { x: 0.3, y: 0.3, relativeWarning: 0.6, relativeCritical: 0.9 }
   });
   assert.equal(JSON.stringify(confirmed).includes('hidden-key'), false);
   assert.equal(h.read({ token: 'wrong', towerId: 'TWR-01' }).meta, undefined);
@@ -201,7 +203,7 @@ test("authorized reference and threshold edits use a revision and take effect on
   assert.equal(saved.meta.action, 'write-monitoring');
   assert.equal(saved.meta.monitoring.settings.revision, 1);
   assert.deepEqual(saved.meta.monitoring.settings.baseline, patch.changes.baseline);
-  assert.deepEqual(saved.meta.monitoring.settings.inclination, { ...patch.changes.inclination, criticalMultiplier: 1.5 });
+  assert.deepEqual(saved.meta.monitoring.settings.inclination, patch.changes.inclination);
   assert.equal(h.read({ ...patch, writeToken }).errorCode, 'SETTINGS_CONFLICT');
   const monitoring = h.read().meta.monitoring;
   const [change] = monitoring.settingsRevisions;
@@ -213,7 +215,7 @@ test("authorized reference and threshold edits use a revision and take effect on
     `JSON.stringify([from - 1000, from].map(timestamp =>
       MeasurementPeriods.evaluate({ x: 2, y: 2, timestamp }, monitoring, from, 'TWR-01')))`, h.context));
   assert.ok(old.orientation.relativeTiltDegrees > .99);
-  assert.equal(old.assessment.threshold, .5);
+  assert.equal(old.assessment.threshold, .3);
   assert.equal(next.orientation.relativeTiltDegrees, 0);
   assert.equal(next.assessment.threshold, .3);
   assert.equal(h.read().data[0].X, 1);
